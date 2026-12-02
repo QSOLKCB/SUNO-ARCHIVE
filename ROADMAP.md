@@ -19,3 +19,5 @@ ARCHIVE-003 candidate provides offline planning, local preservation, durable att
 ARCHIVE-004 candidate: additive schema 4, append-only assertions and evidence, release editions and distribution events. Independent review pending.
 
 ARCHIVE-005 candidate: deterministic original-media export, preflight, separate private/distributor projections and standalone package checksum verification. No conversion or distributor qualification.
+
+ARCHIVE-006 candidate: local loopback dashboard, catalogue and release browsing, audio/artwork, verification and confirmed export. HTTP contract tests; browser acceptance pending. ARCHIVE-007 remains unqualified.

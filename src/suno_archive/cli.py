@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory, preservation, ledger, foundry
+from . import observatory, preservation, ledger, foundry, console
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -47,9 +47,15 @@ def main(argv=None):
     commands.add_parser("receipts", help="list durable acquisition states and receipts")
     ledger.add_commands(commands)
     foundry.add_commands(commands)
+    web = commands.add_parser("serve", help="loopback-only local Creator's Console")
+    web.add_argument("--port", type=int, default=8765)
+    web.add_argument("--export-root", help="explicitly enable package exports to this existing private directory")
     args = parser.parse_args(argv)
     try:
         vault = Vault(args.vault)
+        if args.command == "serve":
+            console.serve(vault, args.port, args.export_root)
+            return 0
         if args.command == "init":
             vault.initialize()
             result = {"initialized": True, "vault": str(vault.root)}
