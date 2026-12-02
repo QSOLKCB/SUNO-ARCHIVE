@@ -81,7 +81,7 @@ def schema_check(conn):
     # Disallow unexpected schema objects before using catalogue queries.
     with closing(sqlite3.connect(":memory:")) as expected:
         expected.executescript(SCHEMA_V5 if version==5 else SCHEMA)
-        query="SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+        query="SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name"
         if list(conn.execute(query))!=list(expected.execute(query)):
             # sqlite_master SQL can differ by IF NOT EXISTS on older migrations;
             # compare schema names/types and normalized SQL rather than whitespace.
@@ -304,7 +304,9 @@ def compare(before,after):
                 releases[rid]=canonical_json({"release":dict(row),
                     "tracks":[dict(x) for x in conn.execute("SELECT * FROM release_tracks WHERE release_id=? ORDER BY disc,position",(rid,))],
                     "assertions":[x[0] for x in conn.execute("SELECT id FROM assertions WHERE release_id=? ORDER BY seq",(rid,))],
-                    "identifiers":[dict(x) for x in conn.execute("SELECT * FROM identifiers WHERE release_id=? ORDER BY scheme",(rid,))]})
+                    "identifiers":[dict(x) for x in conn.execute("SELECT * FROM identifiers WHERE release_id=? ORDER BY scheme",(rid,))],
+                    "evidence":[dict(x) for x in conn.execute(
+                        "SELECT * FROM evidence_links WHERE release_id=? ORDER BY id",(rid,))]})
             return {"tracks":{r[0] for r in conn.execute("SELECT id FROM tracks")},
                     "objects":set(projection(conn)[1]),"assertions":{r[0] for r in conn.execute("SELECT id FROM assertions")},
                     "distribution":{canonical_json(dict(r)) for r in conn.execute("SELECT * FROM distribution_events")},

@@ -10,8 +10,8 @@ import threading
 
 from test_ledger import album
 from suno_archive import phoenix as p, ledger as l, foundry as f, observatory as o
-from suno_archive.vault import Vault
-from suno_archive.integrity import object_path
+from suno_archive.vault import Vault, canonical_json
+from suno_archive.integrity import object_path, hash_file
 
 class PhoenixTests(unittest.TestCase):
     def setUp(self):
@@ -23,6 +23,7 @@ class PhoenixTests(unittest.TestCase):
     def create(self):
         return p.create(self.vault,self.backup,approved=True)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
     def test_backup_restore_and_reconstruction(self):
         original=f.export_package(self.vault,self.rid,self.root/"reference",approved=True)
         meta=self.create()["metadata"]
@@ -125,3 +126,72 @@ class PhoenixTests(unittest.TestCase):
         p.create(empty,self.backup,approved=True)
         self.assertTrue(p.verify_backup(self.backup)["ok"])
         self.assertTrue(p.restore(self.backup,self.root/"new",approved=True)["ok"])
+
+    def test_restore_without_ffmpeg(self):
+        # Backup and restore are byte-preservation operations, not audio decoding.
+        original=self.vault.catalogue()
+        self.create()
+        shutil.rmtree(self.vault.root)
+        dest=self.root/"restored-without-decoder"
+        with patch("shutil.which",return_value=None):
+            self.assertTrue(p.verify_backup(self.backup)["ok"])
+            self.assertTrue(p.restore(self.backup,dest,approved=True)["ok"])
+            restored=Vault(dest)
+            self.assertEqual(restored.catalogue(),original)
+            self.assertTrue(restored.verify()["ok"])
+            for t in self.tracks:
+                self.assertEqual(hash_file(object_path(dest,t["sha256"]))[0],t["sha256"])
+
+    def test_non_internal_sqlite_prefix_trigger_rejected(self):
+        trigger=("CREATE TRIGGER sqliteXerase AFTER INSERT ON tracks "
+                 "BEGIN DELETE FROM distribution_events; END")
+        with closing(self.vault._connect()) as conn:
+            conn.execute(trigger)
+        with self.assertRaisesRegex(ValueError,"unexpected catalogue schema"):
+            self.create()
+        self.assertFalse(self.backup.exists())
+        with closing(self.vault._connect()) as conn:
+            conn.execute("DROP TRIGGER sqliteXerase")
+        self.create()
+        self.assertTrue(p.verify_backup(self.backup)["ok"])
+
+        # Even a consistently rehashed outer manifest must not legitimize
+        # unexpected executable schema in a portable backup.
+        db=self.backup/"catalogue.sqlite3"
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute(trigger)
+            conn.commit()
+        entries=p.parse_manifest(self.backup)
+        entries["catalogue.sqlite3"]=hash_file(db)[0]
+        meta=p.inspect(self.backup)
+        meta["database_bytes"]=db.stat().st_size
+        meta["snapshot_id"]=p.metadata_id(entries)
+        (self.backup/"BACKUP.json").write_text(canonical_json(meta)+"\n",encoding="ascii")
+        entries["BACKUP.json"]=hash_file(self.backup/"BACKUP.json")[0]
+        (self.backup/"SHA256SUMS").write_bytes(p.manifest_bytes(entries))
+        report=p.verify_backup(self.backup)
+        self.assertFalse(report["ok"])
+        self.assertIn("unexpected catalogue schema",report["errors"])
+        dest=self.root/"unsafe-restoration"
+        with self.assertRaisesRegex(ValueError,"unexpected catalogue schema"):
+            p.restore(self.backup,dest,approved=True)
+        self.assertFalse(dest.exists())
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM distribution_events").fetchone()[0],1)
+
+    def test_compare_release_evidence_link_without_new_bytes(self):
+        self.create()
+        # Reuse an existing track lyric's bytes, not its evidence relationship.
+        before=l.dossier(self.vault,"release",self.rid)
+        lyric=self.root/"lyric1.txt"
+        attached=l.attach(self.vault,"release",self.rid,"historical_document",lyric)
+        self.assertNotEqual(before,l.dossier(self.vault,"release",self.rid))
+        second=self.root/"evidence-link-change"
+        p.create(self.vault,second,approved=True)
+        diff=p.compare(self.backup,second)
+        self.assertEqual(diff["changed_release_editions"],[self.rid])
+        self.assertEqual(diff["added_objects"],[])
+        self.assertEqual(diff["missing_objects"],[])
+        self.assertEqual(diff["physical_bytes_delta"],0)
+        self.assertEqual(diff["new_assertions"],[])
+        self.assertEqual(p.compare(second,second)["changed_release_editions"],[])
