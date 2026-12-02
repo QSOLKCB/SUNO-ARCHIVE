@@ -53,19 +53,56 @@ def artwork_type(path):
         return "jpg"
     raise ValueError("unsupported artwork signature")
 
-def rights_review(dossiers):
+def current_assertions(assertions):
+    """Keep every unsuperseded assertion, including competing claims."""
+    superseded={a["supersedes"] for a in assertions if a["supersedes"]}
+    return [a for a in assertions if a["id"] not in superseded]
+
+def rights_review(vault,dossiers):
     issues=[]
+    checked={}
+    reported=set()
+
+    def report(subject,reason,**fields):
+        issue={"subject_id":subject,"reason":reason,**fields}
+        key=canonical_json(issue)
+        if key not in reported:
+            reported.add(key)
+            issues.append(issue)
+
+    def intact(e):
+        key=(e["digest"],e["size"])
+        if key not in checked:
+            try:
+                checked[key]=ledger.evidence_ok(vault,*key)
+            except (OSError,ValueError):
+                checked[key]=False
+        return checked[key]
+
     for d in dossiers:
         required=("composition","sound_recording","lyrics") if d["subject_kind"]=="track" else ("artwork",)
-        rows=[a for a in d["assertions"] if a["field"]=="rights"]
-        superseded={a["supersedes"] for a in rows if a["supersedes"]}
+        subject=d["subject_id"]
+        evidence={e["id"]:e for e in d["evidence"]}
+        rows=current_assertions([a for a in d["assertions"] if a["field"]=="rights"])
         for domain in required:
-            current=[a for a in rows if a["id"] not in superseded and isinstance(a["value"],dict)
+            current=[a for a in rows if isinstance(a["value"],dict)
                      and a["value"].get("domain")==domain]
             if not current or any(a["classification"] in ("UNKNOWN","DISPUTED","INFERRED")
                                   or a["value"].get("distribution")!="allowed"
                                   or not a["evidence_id"] for a in current):
-                issues.append({"subject_id":d["subject_id"],"domain":domain,"reason":"rights_or_evidence_review"})
+                report(subject,"rights_or_evidence_review",domain=domain)
+        # A supporting document's role does not establish its integrity.
+        # Check every current rights reference, even if excluded from export.
+        for a in rows:
+            eid=a["evidence_id"]
+            if eid is not None:
+                e=evidence.get(eid)
+                if e is None or not intact(e):
+                    report(subject,"missing_or_corrupt_rights_evidence",evidence_id=eid)
+        # Preserve the existing diagnostic for standalone rights documents.
+        for e in evidence.values():
+            if e["role"]=="rights_document" and not intact(e):
+                report(subject,"missing_or_corrupt_rights_evidence",evidence_id=e["id"])
     return issues
 
 def assess(vault, data, mode, selected):
@@ -145,7 +182,8 @@ def assess(vault, data, mode, selected):
         elif ledger.normalize_identifier("ISRC",t["isrc"])!=t["isrc"]:
             issues.append("invalid_isrc:"+t["track_id"])
         t["credits"]=[{"field":a["field"],"classification":a["classification"],
-                       "value":public_value(a["value"])} for a in by_track[t["track_id"]]["assertions"]
+                       "value":public_value(a["value"])}
+                      for a in current_assertions(by_track[t["track_id"]]["assertions"])
                       if a["field"] in PUBLIC_FIELDS]
         if not any(e["track_id"]==t["track_id"] and e["role"]=="lyrics" for e in included):
             warnings.append("missing_lyrics:"+t["track_id"])
@@ -154,14 +192,7 @@ def assess(vault, data, mode, selected):
         warnings.append("missing_gtin")
     elif ledger.normalize_identifier("GTIN",gtin)!=gtin:
         issues.append("invalid_gtin")
-    rights=rights_review(dossiers)
-    for e in evidence.values():
-        if e["role"]=="rights_document":
-            try:
-                if not ledger.evidence_ok(vault,e["digest"],e["size"]):
-                    rights.append({"subject_id":e["track_id"] or e["release_id"],"reason":"missing_or_corrupt_rights_evidence"})
-            except (OSError,ValueError):
-                rights.append({"subject_id":e["track_id"] or e["release_id"],"reason":"missing_or_corrupt_rights_evidence"})
+    rights=rights_review(vault,dossiers)
     result={"release_id":release["id"],"mode":mode,"blocking":sorted(set(issues)),
             "warnings":sorted(set(warnings)),"rights_review":rights,
             "distributor_requirements":"DISTRIBUTOR_REQUIREMENTS_UNVERIFIED",
@@ -218,6 +249,22 @@ def write_bytes(path,data):
     with path.open("xb") as stream:
         stream.write(data); stream.flush(); os.fsync(stream.fileno())
 
+def rights_projection(value):
+    """Only enumerated permissions/domain and validated date; never arbitrary text."""
+    if not isinstance(value,dict):
+        raise ValueError("invalid rights assertion")
+    domain=value.get("domain")
+    if domain not in ledger.RIGHTS:
+        raise ValueError("invalid rights domain")
+    result={"domain":domain}
+    for key in ("commercial_use","distribution"):
+        permission=value.get(key)
+        if permission not in ("allowed","denied","unknown","disputed"):
+            raise ValueError("invalid rights permission")
+        result[key]=permission
+    result["effective_date"]=ledger.day(value.get("effective_date"))
+    return result
+
 def private_projection(data):
     # No raw source paths, probe tags, account identifiers or distribution details.
     # Arbitrary assertion values/notes are retained only in local dossier CLI.
@@ -225,7 +272,7 @@ def private_projection(data):
         return {"subject_kind":d["subject_kind"],"subject_id":d["subject_id"],
                 "assertions":[{k:a[k] for k in ("id","field","classification","supersedes","evidence_id",
                                                "recorded_at","observed_at")} |
-                              ({"value":a["value"]} if a["field"]=="rights" else {})
+                              ({"value":rights_projection(a["value"])} if a["field"]=="rights" else {})
                               for a in d["assertions"]],
                 "evidence":[{k:e[k] for k in ("id","digest","role","size","sensitive","acquired_at")}
                             for e in d["evidence"]],"identifiers":d["identifiers"]}
@@ -296,7 +343,10 @@ def verify_package(root):
     if not {"RELEASE.json","README.md"}<=set(expected):
         errors.append("missing_required_manifest_entries")
     actual=set()
-    for current,dirs,files in os.walk(root,followlinks=False):
+    def traversal_error(_exc):
+        errors.append("directory_traversal_failed")
+
+    for current,dirs,files in os.walk(root,followlinks=False,onerror=traversal_error):
         for name in dirs:
             if not directory(Path(current)/name):
                 errors.append("unsafe_directory")
@@ -305,8 +355,11 @@ def verify_package(root):
             rel=path.relative_to(root).as_posix()
             if rel=="SHA256SUMS": continue
             actual.add(rel)
-            if not regular(path) or rel not in expected or hash_file(path)[0]!=expected[rel]:
-                errors.append("invalid_file:"+rel)
+            try:
+                if not regular(path) or rel not in expected or hash_file(path)[0]!=expected[rel]:
+                    errors.append("invalid_file:"+rel)
+            except (OSError,ValueError):
+                errors.append("unreadable_file:"+rel)
     if actual!=set(expected):
         errors.append("manifest_file_set_mismatch")
     return {"ok":not errors,"errors":errors,"files":len(expected),

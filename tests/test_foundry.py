@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_ledger import album
+from test_ledger import album, rights
 from suno_archive import foundry as f, ledger as l
 from suno_archive.integrity import object_path
 from suno_archive.vault import Vault
@@ -77,3 +77,102 @@ class FoundryTests(unittest.TestCase):
         f.export_package(self.vault,self.rid,self.root/"good",approved=True)
         (self.root/"good/README.md").write_text("changed")
         self.assertFalse(f.verify_package(self.root/"good")["ok"])
+
+    def test_private_rights_projection_excludes_unrestricted_values(self):
+        value=rights("artwork")
+        value.update(claim="https://private.invalid/synthetic-token",
+                     holders=["SYNTHETIC_HOLDER_SECRET"],licence="SYNTHETIC_LICENCE_SECRET",
+                     licence_version="SYNTHETIC_VERSION_SECRET",attribution="SYNTHETIC_ATTRIBUTION_SECRET",
+                     commercial_use="allowed",distribution="unknown",effective_date="2026-01-01")
+        assertion=l.assertion(self.vault,"release",self.rid,"rights","OWNER_ASSERTED",value,
+                              source="SYNTHETIC_SOURCE_SECRET")
+        dest=self.root/"private-rights"
+        f.export_package(self.vault,self.rid,dest,approved=True)
+        projection=json.loads((dest/"provenance/ledger.json").read_text())
+        entry=next(a for a in projection["release"]["assertions"] if a["id"]==assertion["id"])
+        self.assertEqual(entry["value"],{"domain":"artwork","commercial_use":"allowed",
+                         "distribution":"unknown","effective_date":"2026-01-01"})
+        for path in dest.rglob("*.json"):
+            self.assertNotIn("SECRET",path.read_text())
+            self.assertNotIn("private.invalid",path.read_text())
+        self.assertEqual(l.dossier(self.vault,"release",self.rid)["assertions"][0]["value"],value)
+
+    def test_credit_corrections_and_competing_claims(self):
+        tid=self.tracks[0]["track_id"]
+        old=l.assertion(self.vault,"track",tid,"composer","OWNER_ASSERTED","https://private.invalid/old")
+        middle=l.assertion(self.vault,"track",tid,"composer","OWNER_ASSERTED","Incorrect",
+                           supersedes=old["id"])
+        l.assertion(self.vault,"track",tid,"composer","OWNER_ASSERTED","Corrected",
+                    supersedes=middle["id"])
+        l.assertion(self.vault,"track",tid,"composer","DISPUTED","Competing")
+        for mode in ("private","distributor"):
+            dest=self.root/("credits-"+mode)
+            f.export_package(self.vault,self.rid,dest,mode=mode,approved=True)
+            meta=json.loads((dest/"RELEASE.json").read_text())
+            self.assertEqual(meta["tracks"][0]["credits"],
+                             [{"field":"composer","classification":"OWNER_ASSERTED","value":"Corrected"},
+                              {"field":"composer","classification":"DISPUTED","value":"Competing"}])
+        self.assertEqual(len(l.dossier(self.vault,"track",tid)["assertions"]),4)
+
+    def test_current_rights_evidence_checked_regardless_of_role(self):
+        doc=self.root/"historical.txt"
+        original=b"synthetic historical evidence"
+        doc.write_bytes(original)
+        subjects=[("release",self.rid,("artwork",))]
+        subjects.extend(("track",t["track_id"],("composition","sound_recording","lyrics"))
+                        for t in self.tracks)
+        for kind,identity,domains in subjects:
+            attached=l.attach(self.vault,kind,identity,"historical_document",doc)
+            for domain in domains:
+                value=rights(domain)
+                value.update(commercial_use="allowed",distribution="allowed")
+                l.assertion(self.vault,kind,identity,"rights","DOCUMENT_SUPPORTED",value,
+                            evidence_id=attached["evidence_id"])
+        before=f.preflight(self.vault,self.rid)
+        self.assertEqual(before["rights_review"],[])
+        path=l.evidence_path(self.vault,attached["sha256"])
+        for damaged in (b"corrupt",None):
+            if damaged is None:
+                path.unlink()
+            else:
+                path.write_bytes(damaged)
+            with self.subTest(damaged=damaged):
+                for mode in ("private","distributor"):
+                    report=f.preflight(self.vault,self.rid,mode)
+                    self.assertIn("RIGHTS_REVIEW_REQUIRED",report["status"])
+                    self.assertEqual({i["subject_id"] for i in report["rights_review"]
+                                      if i["reason"]=="missing_or_corrupt_rights_evidence"},
+                                     {identity for _,identity,_ in subjects})
+        path.write_bytes(original)
+        self.assertEqual(f.preflight(self.vault,self.rid)["rights_review"],[])
+
+    def test_superseded_rights_reference_does_not_block_current_evidence(self):
+        tid=self.tracks[0]["track_id"]
+        doc=self.root/"old.txt"; doc.write_text("obsolete")
+        old=l.attach(self.vault,"track",tid,"historical_document",doc)
+        value=rights()
+        value.update(commercial_use="allowed",distribution="allowed")
+        prior=l.assertion(self.vault,"track",tid,"rights","DOCUMENT_SUPPORTED",value,
+                          evidence_id=old["evidence_id"])
+        doc.write_text("replacement")
+        new=l.attach(self.vault,"track",tid,"historical_document",doc)
+        l.assertion(self.vault,"track",tid,"rights","DOCUMENT_SUPPORTED",value,
+                    supersedes=prior["id"],evidence_id=new["evidence_id"])
+        l.evidence_path(self.vault,old["sha256"]).unlink()
+        report=f.preflight(self.vault,self.rid)
+        self.assertFalse(any(i.get("evidence_id")==old["evidence_id"] for i in report["rights_review"]))
+
+    def test_traversal_failure_returns_failed_verification(self):
+        dest=self.root/"walk-failure"
+        f.export_package(self.vault,self.rid,dest,approved=True)
+        real_walk=f.os.walk
+        def walk_with_error(*args,**kwargs):
+            # Simulate scandir failing while all manifested files remain readable.
+            yield from real_walk(*args,**kwargs)
+            if kwargs.get("onerror"):
+                kwargs["onerror"](PermissionError("synthetic unreadable directory"))
+        with patch("suno_archive.foundry.os.walk",side_effect=walk_with_error):
+            report=f.verify_package(dest)
+        self.assertFalse(report["ok"])
+        self.assertIn("directory_traversal_failed",report["errors"])
+        self.assertTrue(f.verify_package(dest)["ok"])
