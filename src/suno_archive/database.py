@@ -84,6 +84,7 @@ CREATE TABLE acquisition_events (
     state TEXT NOT NULL,
     at TEXT NOT NULL
 );
+CREATE INDEX acquisition_events_attempt_seq ON acquisition_events(attempt_id, seq);
 CREATE TABLE acquisition_receipts (
     attempt_id TEXT PRIMARY KEY REFERENCES acquisition_attempts(id),
     import_id TEXT NOT NULL UNIQUE REFERENCES imports(id),

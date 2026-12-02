@@ -1,4 +1,4 @@
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout, redirect_stderr
 import hashlib
 import io
 import json
@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from test_vault import audio
 from test_observatory import A, B, inventory
 from suno_archive import delivery as d, observatory as o, preservation as p
+from suno_archive.cli import main
 from suno_archive.integrity import object_path
 from suno_archive.media import validate_media
 from suno_archive.vault import Vault
@@ -187,6 +188,93 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(o.migrate(self.vault), {"schema_version": 3, "migrated": True})
         self.assertEqual(o.migrate(self.vault), {"schema_version": 3, "migrated": False})
         self.assertEqual(o.snapshots(self.vault)[0]["snapshot_id"], self.snapshot)
+        self.assertTrue(self.vault.verify()["ok"])
+
+    def test_non_object_plan_json_preserves_full_verify_report(self):
+        first = p.claim(self.vault, self.plan(A), "owner_handoff")
+        second = p.claim(self.vault, self.plan(B), "owner_handoff")
+        (self.vault.staging / "unrelated-residue").write_bytes(b"x")
+        for invalid in ("null", "[]", "[1]", "123", "true", '"text"'):
+            with closing(self.vault._connect()) as conn:
+                conn.execute("UPDATE acquisition_attempts SET plan=? WHERE id=?", (invalid, first))
+                conn.execute("UPDATE acquisition_attempts SET plan='{}' WHERE id=?", (second,))
+            with self.subTest(invalid=invalid):
+                report = self.vault.verify()
+                self.assertFalse(report["ok"])
+                self.assertEqual({e["attempt_id"] for e in report["errors"]
+                                  if e["kind"] == "acquisition_ledger_integrity"}, {first, second})
+                self.assertIn("staging_residue", [e["kind"] for e in report["errors"]])
+
+    def assert_event_lookup_indexed(self, conn):
+        details = [row[3] for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT state FROM acquisition_events "
+            "WHERE attempt_id=? ORDER BY seq", ("example",))]
+        self.assertTrue(any("SEARCH" in detail and "acquisition_events_attempt_seq" in detail
+                            for detail in details), details)
+        self.assertFalse(any("SCAN acquisition_events" in detail or "TEMP B-TREE" in detail
+                             for detail in details), details)
+        columns = [row[2] for row in conn.execute(
+            "PRAGMA index_info(acquisition_events_attempt_seq)")]
+        self.assertEqual(columns, ["attempt_id", "seq"])
+
+    def test_event_history_index_and_existing_v3_upgrade(self):
+        aid = p.claim(self.vault, self.plan(), "owner_handoff")
+        p.transition(self.vault, aid, "local_in_flight", "integrity_failed")
+        with closing(self.vault._connect()) as conn:
+            self.assert_event_lookup_indexed(conn)
+            history = list(conn.execute("SELECT * FROM acquisition_events ORDER BY seq"))
+            conn.execute("DROP INDEX acquisition_events_attempt_seq")
+        self.assertEqual(o.migrate(self.vault), {"schema_version": 3, "migrated": False})
+        self.assertEqual(o.migrate(self.vault), {"schema_version": 3, "migrated": False})
+        with closing(self.vault._connect()) as conn:
+            self.assert_event_lookup_indexed(conn)
+            self.assertEqual(list(conn.execute("SELECT * FROM acquisition_events ORDER BY seq")), history)
+        self.assertTrue(self.vault.verify()["ok"])
+
+    def test_event_history_index_after_v2_migration(self):
+        with closing(self.vault._connect()) as conn:
+            conn.executescript("DROP TABLE acquisition_receipts; DROP TABLE acquisition_events; "
+                               "DROP TABLE acquisition_attempts; PRAGMA user_version=2;")
+        o.migrate(self.vault)
+        with closing(self.vault._connect()) as conn:
+            self.assert_event_lookup_indexed(conn)
+
+    def test_selected_plan_matches_full_without_unrelated_media_io(self):
+        with patch("suno_archive.vault.inspect_media",
+                   return_value={"format": {"format_name": "wav"}, "streams": []}):
+            a = self.vault.import_file(self.source)
+            b = self.vault.import_file(audio(self.root / "different.wav", 321))
+        o.link(self.vault, self.snapshot, A, a["track_id"])
+        o.link(self.vault, self.snapshot, B, b["track_id"])
+        expected = self.plan(B, entitlement="repeat_eligible", fmt="mp3")
+        with patch("suno_archive.preservation.hash_file", wraps=p.hash_file) as hashed:
+            actual = p.plan_one(self.vault, self.snapshot, B, "mp3",
+                                entitlement="repeat_eligible")
+        self.assertEqual(actual, expected)
+        hashed.assert_called_once_with(object_path(self.vault.root, b["sha256"]))
+        with self.assertRaisesRegex(ValueError, "not in"):
+            p.plan_one(self.vault, self.snapshot, "00000000-0000-4000-8000-000000000003", "wav")
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_preserve_cli_does_not_plan_or_hash_unrelated_tracks(self):
+        unrelated = self.handoff(A)
+        source = audio(self.root / "different.wav", 321)
+        data = source.read_bytes()
+        selected = self.plan(B)
+        argv = ["--vault", str(self.vault.root), "preserve-file", self.snapshot, B,
+                str(source), "--format", "wav", "--plan-id", selected["plan_id"],
+                "--sha256", sha(data), "--size", str(len(data)), "--owner-authorized"]
+        with patch("suno_archive.preservation.plan",
+                   side_effect=AssertionError("full plan invoked")), \
+                patch("suno_archive.preservation.hash_file", wraps=p.hash_file) as hashed, \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(argv), 0)
+        self.assertEqual(json.loads(output.getvalue())["sha256"], sha(data))
+        unrelated_path = object_path(self.vault.root, unrelated["sha256"])
+        self.assertNotIn(unrelated_path, [call.args[0] for call in hashed.call_args_list])
+        # A formerly valid plan cannot be reused after publication.
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(argv), 1)
         self.assertTrue(self.vault.verify()["ok"])
 
     def test_initial_approval_and_denial_before_adapter(self):

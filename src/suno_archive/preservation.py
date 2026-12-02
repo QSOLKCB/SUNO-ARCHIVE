@@ -102,6 +102,25 @@ def plan(vault, snapshot, format_, *, entitlements=None, mode="owner_handoff"):
         finally:
             conn.rollback()
 
+def plan_one(vault, snapshot, song, format_, *, entitlement="unknown", mode="owner_handoff"):
+    """Recompute one entry with the same evidence and digest as a full plan.
+
+    The inventory manifest is still verified; only selected-track media are hashed.
+    claim() independently revalidates the entry before recording an attempt.
+    """
+    canonical_id(song)
+    valid_format(format_)
+    if entitlement not in ENTITLEMENTS or mode not in ("owner_handoff", "synthetic"):
+        raise ValueError("invalid planning evidence")
+    with closing(vault._connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            require_v3(conn)
+            _, items = verify_snapshot(conn, snapshot)
+            return entry(conn, vault, snapshot, song, format_, entitlement, mode, items, {})
+        finally:
+            conn.rollback()
+
 def get_attempt(conn, attempt):
     row = conn.execute("SELECT * FROM acquisition_attempts WHERE id=?", (attempt,)).fetchone()
     if row is None:
@@ -369,6 +388,8 @@ def verify_ledger(conn):
         aid = row["id"]
         try:
             plan_data = json.loads(row["plan"])
+            if not isinstance(plan_data, dict):
+                raise ValueError("plan must be a JSON object")
             pid = plan_data.pop("plan_id")
             if (digest_json(plan_data) != pid or pid != row["plan_id"]
                     or any(plan_data[k] != row[k] for k in ("snapshot_id","song_id","format","mode"))):
@@ -387,6 +408,8 @@ def verify_ledger(conn):
                 raise ValueError("receipt presence")
             if rec:
                 value = json.loads(rec["receipt"])
+                if not isinstance(value, dict):
+                    raise ValueError("receipt must be a JSON object")
                 imported = conn.execute("SELECT * FROM imports WHERE id=?", (rec["import_id"],)).fetchone()
                 obj = conn.execute("SELECT size FROM objects WHERE digest=?", (rec["digest"],)).fetchone()
                 linked = conn.execute("SELECT track_id FROM provider_links WHERE provider='suno' AND song_id=?",

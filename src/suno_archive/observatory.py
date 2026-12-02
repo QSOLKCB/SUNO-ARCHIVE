@@ -119,6 +119,9 @@ def migrate(vault):
                 for statement in schema.split(";"):
                     if statement.strip():
                         conn.execute(statement)
+            # Also upgrade early schema-3 release candidates without changing the version.
+            conn.execute("CREATE INDEX IF NOT EXISTS acquisition_events_attempt_seq "
+                         "ON acquisition_events(attempt_id, seq)")
             conn.commit()
             return {"schema_version": 3, "migrated": version < 3}
         finally:

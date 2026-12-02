@@ -71,10 +71,9 @@ def main(argv=None):
             hints = observatory.load_inventory(args.entitlements) if args.entitlements else None
             result = preservation.plan(vault, args.snapshot, args.format, entitlements=hints)
         elif args.command == "preserve-file":
-            entries = preservation.plan(vault, args.snapshot, args.format,
-                                        entitlements={args.song: args.entitlement})["entries"]
-            selected = next((e for e in entries if e["song_id"] == args.song), None)
-            if selected is None or selected["plan_id"] != args.plan_id:
+            selected = preservation.plan_one(vault, args.snapshot, args.song, args.format,
+                                             entitlement=args.entitlement)
+            if selected["plan_id"] != args.plan_id:
                 raise ValueError("stale or unknown plan id")
             result = preservation.preserve_file(vault, selected, args.source, args.sha256,
                                                 args.size, approved=args.owner_authorized)
