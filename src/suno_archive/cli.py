@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory, preservation, ledger
+from . import observatory, preservation, ledger, foundry
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -46,6 +46,7 @@ def main(argv=None):
     handoff.add_argument("--owner-authorized", action="store_true")
     commands.add_parser("receipts", help="list durable acquisition states and receipts")
     ledger.add_commands(commands)
+    foundry.add_commands(commands)
     args = parser.parse_args(argv)
     try:
         vault = Vault(args.vault)
@@ -80,12 +81,14 @@ def main(argv=None):
                                                 args.size, approved=args.owner_authorized)
         elif args.command == "receipts":
             result = preservation.receipts(vault)
+        elif args.command in foundry.COMMANDS:
+            result = foundry.dispatch(vault, args)
         elif args.command in ledger.COMMANDS:
             result = ledger.dispatch(vault, args)
         else:
             result = vault.verify()
         print(json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False))
-        return 1 if args.command == "verify" and not result["ok"] else 0
+        return 1 if args.command in ("verify", "package-verify") and not result["ok"] else 0
     except (OSError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 1

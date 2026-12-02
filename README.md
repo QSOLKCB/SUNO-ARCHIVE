@@ -2,7 +2,7 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.4.0 candidate — ARCHIVE-004: The Provenance Ledger
+## v0.5.0 candidate — ARCHIVE-005: The Release Reconstruction Foundry
 
 ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
@@ -53,7 +53,7 @@ uv lock --check --offline
 uv run --locked --offline python -m unittest discover -s tests -v
 ```
 
-Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, full decoder validation for general imports, backup automation, release reconstruction and GUI are not yet implemented.
+Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, full decoder validation for general imports, backup automation, GUI are not yet implemented.
 
 Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
@@ -80,3 +80,7 @@ There is no live acquisition command. The normalized response and pinned deliver
 ### Provenance ledger
 
 Back up then migrate to schema 4. Use `assert`, `attach-evidence`, `release-create`, `release-track`, `identifier`, `distribution-event`, `dossier` and `release-show`. See [ledger guide](docs/LEDGER.md). Assertions are evidence, not legal determinations. Live acquisition remains disabled.
+
+### Release reconstruction
+
+Use `release-preflight RELEASE`, `release-export RELEASE DESTINATION --mode private --owner-authorized`, and `package-verify DESTINATION`. See [Foundry guide](docs/FOUNDRY.md). Packages are deterministic, no-clobber and offline; no claim of distribution clearance.

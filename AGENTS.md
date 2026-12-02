@@ -28,3 +28,7 @@
 ## ARCHIVE-004
 
 - Never infer legal rights. Preserve assertion classifications, conflicts and explicit corrections. Keep evidence bytes inert; no active document rendering. No live provider operations or real owner data.
+
+## ARCHIVE-005
+
+- Never overwrite package destinations or alter originals. Export only selected release assets; private evidence opt-in. No transcode or automatic distribution clearance. Verify packages independently. Keep arbitrary sensitive metadata in the local ledger.
