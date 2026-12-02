@@ -85,11 +85,14 @@ def extract_one(stream,info,start,target,deadline):
             if not raw: raise ValueError("truncated compressed data")
             remaining-=len(raw)
             if dec is None: emit(out,raw);continue
-            while raw:
+            while True:
                 if time.monotonic()>deadline: raise ValueError("ZIP expansion deadline")
                 data=dec.decompress(raw,CHUNK)
                 emit(out,data);raw=dec.unconsumed_tail
                 if dec.unused_data: raise ValueError("trailing deflate data")
+                # A full output buffer can leave decoded bytes inside zlib even
+                # after it consumes the last input byte. Drain with the same cap.
+                if not raw and (dec.eof or len(data)<CHUNK): break
         if dec is not None and not dec.eof: raise ValueError("incomplete deflate stream")
         if total!=info.file_size or crc!=info.CRC: raise ValueError("ZIP member size or CRC mismatch")
         out.flush()

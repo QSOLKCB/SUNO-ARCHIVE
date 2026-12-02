@@ -89,6 +89,50 @@ async function preservation(){
  const input=el("input",null,a);input.placeholder="Inventory snapshot SHA-256";input.setAttribute("aria-label","Snapshot SHA-256");button("Plan WAV preservation",a,async()=>json(await api(query("/api/plan",{snapshot:input.value,format:"wav"})),a));
  el("h3","Backup guidance",main);el("p","Stop all archive processes. Copy the entire private vault to an independent device. Verify the restored copy before relying on it. This is not a completed disaster-recovery qualification.",main);
 }
+function handoffClaims(declared = {}, controls) {
+ if (!declared || typeof declared !== "object" || Array.isArray(declared)) throw Error("Claims must be an object");
+ const claims = {...declared};
+ for (const c of controls) {
+  const updates = {};
+  if (c.declared.value) updates.resource_id = c.declared.value;
+  if (c.requested.value !== "unknown") updates.requested_format = c.requested.value;
+  if (c.mode.value === "provider") updates.binding = {mode:"provider", snapshot_id:c.snapshot.value, song_id:c.song.value};
+  if (c.mode.value === "local") updates.binding = {mode:"local", track_id:c.target.value || null};
+  if (c.mode.value === "quarantine") updates.binding = null;
+  if (!Object.keys(updates).length) continue;
+  const ordinal = c.item.ordinal;
+  const claim = Object.hasOwn(claims, ordinal) ? claims[ordinal] : {};
+  if (!claim || typeof claim !== "object" || Array.isArray(claim)) throw Error("Invalid claim for item " + ordinal);
+  for (const [field, value] of Object.entries(updates)) {
+   const prior = claim[field];
+   if (prior == null || prior === value) continue;
+   if (field === "binding" && value && typeof prior === "object" &&
+       Object.keys(prior).length === Object.keys(value).length &&
+       Object.keys(value).every(key => prior[key] === value[key])) continue;
+   throw Error("Conflicting " + field + " for item " + ordinal + ". Check the JSON declaration and item controls.");
+  }
+  claims[ordinal] = {...claim, ...updates};
+ }
+ return claims;
+}
+
+async function showHandoffHistory(panel, runId = null, offset = 0) {
+ const page = el("div", null);
+ panel.replaceChildren(page);
+ const params = runId ? {run:runId, offset} : {offset};
+ const history = await api(query("/api/handoff-history", params));
+ json(history, page);
+ const rows = runId ? history.items : history.runs;
+ const label = runId ? "receipts" : "runs";
+ if (offset > 0) button("Previous " + label, page, () => showHandoffHistory(panel, runId, Math.max(0, offset - 100)));
+ if (history.more) button("Next " + label, page, () => showHandoffHistory(panel, runId, offset + rows.length));
+ if (!runId) {
+  const details = el("div", null);
+  for (const run of rows) button("Inspect " + run.id, page, () => showHandoffHistory(details, run.id));
+  page.append(details);
+ }
+}
+
 async function workbench(){
  ++generation;start("Studio workbench");
  const h=el("article",null,main);el("h3","Acquisition-independent handoff",h);
@@ -109,7 +153,7 @@ async function workbench(){
     const line=el("article",null,picks);el("p",item.ordinal+" · "+item.name+" · "+item.format,line);
     const declared=field(line,"Declared canonical resource UUID (optional)");
     const requested=choice(line,"Requested format",["unknown","mp3","wav","m4a","mp4"]);
-    const mode=choice(line,"Identity binding",["quarantine","local","provider"]);
+    const mode=choice(line,"Identity binding",["use declaration (default: quarantine)","quarantine","local","provider"]);
     const target=field(line,"Existing local track UUID (optional)");
     const snapshot=field(line,"Inventory snapshot SHA-256");
     const song=field(line,"Canonical song UUID");
@@ -118,12 +162,7 @@ async function workbench(){
    button("Preserve complete planned bundle",picks,async()=>{
     const optional=extra.value.trim()?JSON.parse(extra.value):{};
     if(optional===null||Array.isArray(optional)||typeof optional!=="object"||Object.keys(optional).some(k=>!["host_receipt","allocation","claims"].includes(k)))throw Error("Use only sanitized host_receipt, allocation and claims");
-    const claims={...(optional.claims||{})};
-    for(const c of controls){
-     if(c.declared.value||c.requested.value!=="unknown"||c.mode.value!=="quarantine"){
-      claims[String(c.item.ordinal)]={resource_id:c.declared.value||null,requested_format:c.requested.value==="unknown"?null:c.requested.value,binding:c.mode.value==="provider"?{mode:"provider",snapshot_id:c.snapshot.value,song_id:c.song.value}:c.mode.value==="local"?{mode:"local",track_id:c.target.value||null}:null};
-     }
-    }
+    const claims=handoffClaims(optional.claims,controls);
     const declaration={source:source.value,acquired_at:acquired.value||null,download_permission:download.value,channel_permission:channel.value,allocation:optional.allocation||null,host_receipt:optional.host_receipt||null,claims};
     if(confirm("Preserve these authorized original bytes and private receipt records? Unbound audio remains outside the song catalogue.")){
       json(await post("/api/handoff-apply",{name:selectedName,plan_id:p.plan_id,declaration}),picks);
@@ -131,10 +170,9 @@ async function workbench(){
    });
   });
  }else el("p","Handoff disabled. Configure --import-root.",h);
- button("Inspect acquisition receipts and unresolved counts",h,async()=>{
-  const history=await api("/api/handoff-history");json(history,h);
-  for(const run of history.runs)button("Inspect "+run.id,h,async()=>json(await api(query("/api/handoff-history",{run:run.id})),h));
- });
+ const historyPanel=el("div",null);
+ button("Inspect acquisition receipts and unresolved counts",h,()=>showHandoffHistory(historyPanel));
+ h.append(historyPanel);
  if(session.can_edit){
   const id=field(h,"Unresolved audio receipt ID");
   const mode=choice(h,"Bind unresolved audio",["local","provider"]);

@@ -326,10 +326,14 @@ def compare(before,after):
                     "identifiers":[dict(x) for x in conn.execute("SELECT * FROM identifiers WHERE release_id=? ORDER BY scheme",(rid,))],
                     "evidence":[dict(x) for x in conn.execute(
                         "SELECT * FROM evidence_links WHERE release_id=? ORDER BY id",(rid,))]})
+            metadata,objects=projection(conn)
+            receipts={("acquisition",r[0]) for r in conn.execute("SELECT attempt_id FROM acquisition_receipts")}
+            if metadata["schema_version"]>=8:
+                receipts.update(("handoff",r[0]) for r in conn.execute("SELECT id FROM handoff_items"))
             return {"tracks":{r[0] for r in conn.execute("SELECT id FROM tracks")},
-                    "objects":set(projection(conn)[1]),"assertions":{r[0] for r in conn.execute("SELECT id FROM assertions")},
+                    "objects":set(objects),"assertions":{r[0] for r in conn.execute("SELECT id FROM assertions")},
                     "distribution":{canonical_json(dict(r)) for r in conn.execute("SELECT * FROM distribution_events")},
-                    "receipts":{r[0] for r in conn.execute("SELECT attempt_id FROM acquisition_receipts")},
+                    "receipts":receipts,
                     "releases":releases}
     x,y=catalog(before),catalog(after)
     return {"vault_id":a["metadata"]["vault_id"],"added_recordings":sorted(y["tracks"]-x["tracks"]),
@@ -337,7 +341,7 @@ def compare(before,after):
             "added_objects":sorted(y["objects"]-x["objects"]),"missing_objects":sorted(x["objects"]-y["objects"]),
             "new_assertions":sorted(y["assertions"]-x["assertions"]),
             "new_distribution_events":[json.loads(v) for v in sorted(y["distribution"]-x["distribution"])],
-            "new_acquisition_receipts":sorted(y["receipts"]-x["receipts"]),
+            "new_acquisition_receipts":sorted(receipt_id for _,receipt_id in y["receipts"]-x["receipts"]),
             "changed_release_editions":sorted(k for k in x["releases"].keys()|y["releases"].keys()
                                              if x["releases"].get(k)!=y["releases"].get(k)),
             "physical_bytes_delta":b["metadata"]["physical_bytes"]-a["metadata"]["physical_bytes"]}

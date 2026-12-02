@@ -5,6 +5,7 @@ import errno
 import hashlib
 import json
 from pathlib import Path
+import random
 import shutil
 import sqlite3
 import stat
@@ -181,6 +182,30 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(ledger.evidence_path(restored,sha(original)).read_bytes(),original)
         self.assertEqual(object_path(restored.root,sha(self.data)).read_bytes(),self.data)
 
+    def test_deflated_member_crosses_output_buffer_boundary(self):
+        pattern = random.Random(31).randbytes(116)
+        payload = (pattern * 566)[:65537]
+        source = self.make_zip("boundary.zip", [("lyrics.txt", payload)], zipfile.ZIP_DEFLATED)
+        result = self.apply(source, {"source": "generic_zip"})
+        receipt = result["items"][1]["receipt"]
+        self.assertEqual(receipt["entry"]["sha256"], sha(payload))
+        self.assertEqual(ledger.evidence_path(self.vault, sha(payload)).read_bytes(), payload)
+
+    def test_compare_duplicate_handoff_receipts(self):
+        source = self.root / "sidecar.txt"
+        source.write_text("synthetic sidecar")
+        first = self.apply(source)["items"][0]["receipt"]["id"]
+        before = self.root / "before"
+        phoenix.create(self.vault, before, approved=True)
+        second = self.apply(source)["items"][0]["receipt"]["id"]
+        after = self.root / "after"
+        phoenix.create(self.vault, after, approved=True)
+        diff = phoenix.compare(before, after)
+        self.assertNotEqual(first, second)
+        self.assertEqual(diff["new_acquisition_receipts"], [second])
+        self.assertEqual(diff["added_objects"], [])
+        self.assertEqual(diff["physical_bytes_delta"], 0)
+
     def test_zip_path_and_type_rejection(self):
         link=zipfile.ZipInfo("link.wav");link.create_system=3;link.external_attr=(stat.S_IFLNK|0o777)<<16
         cases=[
@@ -262,7 +287,10 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(o.migrate(restored)["schema_version"],8)
         self.assertTrue(restored.verify()["ok"])
         self.assertEqual(o.migrate(self.vault)["schema_version"],8)
-        self.apply()
+        receipt = self.apply()["items"][0]["receipt"]
+        current = self.root / "v8-backup"
+        phoenix.create(self.vault, current, approved=True)
+        self.assertEqual(phoenix.compare(backup, current)["new_acquisition_receipts"], [receipt["id"]])
         with closing(self.vault._connect()) as conn: conn.execute("UPDATE handoff_items SET receipt='null'")
         self.assertIn("handoff_ledger_integrity",[e["kind"] for e in self.vault.verify()["errors"]])
 
