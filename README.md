@@ -2,7 +2,7 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.6.0 candidate — ARCHIVE-006: The Creator's Console
+## v0.7.0 candidate — ARCHIVE-007A: The Phoenix Protocol
 
 ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
@@ -53,13 +53,13 @@ uv lock --check --offline
 uv run --locked --offline python -m unittest discover -s tests -v
 ```
 
-Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, full decoder validation for general imports, backup automation is not yet implemented.
+Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, and full decoder validation for general imports are not yet implemented.
 
 Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
 ### Catalogue observatory
 
-Back up an existing vault before the explicit, additive migration (new vaults start at schema 4):
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 5):
 
 ```sh
 uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
@@ -88,3 +88,7 @@ Use `release-preflight RELEASE`, `release-export RELEASE DESTINATION --mode priv
 ### Creator's Console
 
 Run `uv run --locked --offline python archive.py --vault /private/vault serve` then open `http://127.0.0.1:8765`. Read-only by default; `--export-root /private/exports` enables confirmed package export only. See [console guide](docs/CONSOLE.md). No live acquisition.
+
+### Phoenix backup and recovery
+
+Migrate to schema 5 after making an independent quiescent copy of older vaults. Use `backup-create DEST --owner-authorized`, `backup-verify BACKUP`, `backup-inspect BACKUP`, `backup-compare BEFORE AFTER` and `--vault NEW_DEST restore BACKUP --owner-authorized`. See [Phoenix manual](docs/PHOENIX.md). No overwrite or automatic repair. Backup contains the private catalogue and must be protected.

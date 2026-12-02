@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE objects (
     digest TEXT PRIMARY KEY CHECK(length(digest)=64 AND digest NOT GLOB '*[^0-9a-f]*'),
@@ -142,7 +142,15 @@ CREATE TABLE distribution_events (
 CREATE INDEX distribution_release ON distribution_events(release_id,seq);
 PRAGMA user_version=4;
 """
-SCHEMA += OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA + LEDGER_SCHEMA
+PHOENIX_SCHEMA = """
+CREATE TABLE vault_identity (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ id TEXT NOT NULL UNIQUE CHECK(length(id)=32 AND id NOT GLOB '*[^0-9a-f]*')
+);
+INSERT INTO vault_identity VALUES (1,lower(hex(randomblob(16))));
+PRAGMA user_version=5;
+"""
+SCHEMA += OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA + LEDGER_SCHEMA + PHOENIX_SCHEMA
 
 def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
     mode = "rwc" if create else "rw"
@@ -152,7 +160,7 @@ def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")
-        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, SCHEMA_VERSION):
+        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, SCHEMA_VERSION):
             raise ValueError("unsupported catalogue schema")
         return conn
     except BaseException:
