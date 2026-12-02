@@ -13,16 +13,27 @@ class TrialReceiptTests(unittest.TestCase):
     def test_failed_import_retains_receipt_metrics_and_vault(self):
         with tempfile.TemporaryDirectory() as parent:
             stdout = io.StringIO()
+            # This regression tests failure accounting, not media decoding. Keep
+            # real fixture publication/SQLite operations but stub the decoder.
+            metadata = {"format": {"format_name": "wav"}, "streams": [{
+                "codec_type": "audio", "codec_name": "pcm_s16le",
+                "sample_rate": 8000, "channels": 1}]}
             with (
                 patch.object(tempfile, "tempdir", parent),
                 patch("sys.argv", ["sovereignty_trials.py"]),
                 patch.object(trials, "scale_trial") as scale,
-                patch.object(trials.Vault, "import_file", side_effect=RuntimeError("synthetic import failure")),
+                patch.object(trials.shutil, "which", return_value=None),
+                patch.object(trials.preservation, "validate_media", return_value=metadata) as validate,
+
+                patch.object(trials.Vault, "import_file", side_effect=RuntimeError("synthetic import failure")) as imported,
                 redirect_stdout(stdout),
                 self.assertRaisesRegex(RuntimeError, "synthetic import failure"),
             ):
                 scale.side_effect = lambda root, count, seed, result: result.update(recordings=count)
                 trials.main()
+
+            self.assertEqual(validate.call_count, 2)
+            imported.assert_called_once()
 
             receipt_line, = (line for line in stdout.getvalue().splitlines()
                              if line.startswith("SOVEREIGNTY_TRIALS "))
