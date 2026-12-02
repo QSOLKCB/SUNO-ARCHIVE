@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 import wave
 
@@ -196,15 +197,18 @@ def reference_album(root,seed=42):
     ledger.distribution(vault,rid,"withdrawal","Synthetic Distributor","2026-02-01",{})
     return vault,rid,sid,tracks
 
-def timed(fn):
-    start=time.perf_counter();result=fn();return result,round(time.perf_counter()-start,6)
-
-def scale_trial(root,count,seed):
-    (vault,releases,sid),generate_seconds=timed(lambda:seed_fixture(root,recordings=count,
-                       albums=min(10,count),seed=seed,metadata_only=True))
-    times={"metadata_fixture_creation":generate_seconds}
+def scale_trial(root,count,seed,result):
+    times={}
+    result.update(recordings=count, workload="metadata_scale_shared_tiny_wav_objects", seconds=times)
     def measure(name,fn):
-        result,elapsed=timed(fn);times[name]=elapsed;return result
+        start=time.perf_counter()
+        try:
+            return fn()
+        finally:
+            times[name]=round(time.perf_counter()-start,6)
+    vault,releases,sid=measure("metadata_fixture_creation",lambda:seed_fixture(root,recordings=count,
+                       albums=min(10,count),seed=seed,metadata_only=True))
+    result["metadata_rows_per_second"]=round(count/max(times["metadata_fixture_creation"],0.000001),2)
     require(len(measure("search",lambda:console.catalogue(vault,{"search":"Synthetic"}))["tracks"])==min(count,50),"search")
     require(measure("pagination",lambda:console.catalogue(vault,{"page":"2"}))["page"]==2,"page")
     measure("release_inspection",lambda:ledger.release_detail(vault,releases[0]))
@@ -212,32 +216,38 @@ def scale_trial(root,count,seed):
     require(measure("verification",vault.verify)["ok"],"verify")
     backup=root/"backup"
     meta=measure("backup",lambda:phoenix.create(vault,backup,approved=True))["metadata"]
+    result.update(database_bytes=meta["database_bytes"], physical_object_bytes=meta["physical_bytes"],
+                  logical_reference_bytes=meta["logical_bytes"], referenced_objects=meta["referenced_objects"])
     require(measure("backup_verify",lambda:phoenix.verify_backup(backup))["ok"],"backup verify")
     require(measure("restore",lambda:phoenix.restore(backup,root/"restored",approved=True))["ok"],"restore")
     measure("release_export",lambda:foundry.export_package(vault,releases[0],root/"package",approved=True))
     require(foundry.verify_package(root/"package")["ok"],"package verify")
-    return {"recordings":count,"workload":"metadata_scale_shared_tiny_wav_objects",
-            "release_export_tracks":min(4,count),"seconds":times,"database_bytes":meta["database_bytes"],
-            "physical_object_bytes":meta["physical_bytes"],"logical_reference_bytes":meta["logical_bytes"],
-            "referenced_objects":meta["referenced_objects"],"metadata_rows_per_second":
-            round(count/max(generate_seconds,0.000001),2)}
+    result["release_export_tracks"]=min(4,count)
 
-def mixed_trial(root):
+def mixed_trial(root,result):
+    operations={}; seconds={}
+    result.update(attempted=0, completed=0, expected_failures=0, unexpected_failures=0,
+                  invariant_violations=0, operations=operations, seconds_by_operation=seconds)
     vault,rid,sid,tracks=reference_album(root)
-    operations={}; seconds={}; expected_failures=0; completed=0; attempted=0; unexpected=0
     releases=[]; backups=[]
+    def invariant(condition,message):
+        if not condition:
+            result["invariant_violations"]+=1
+            raise AssertionError(message)
     def execute(name,fn,expected_error=None):
-        nonlocal attempted,completed,expected_failures,unexpected
-        attempted+=1;operations[name]=operations.get(name,0)+1;start=time.perf_counter()
+        result["attempted"]+=1
+        operations[name]=operations.get(name,0)+1
+        start=time.perf_counter()
         try:
             value=fn()
-            if expected_error: raise AssertionError("expected failure not observed")
-            completed+=1
+            invariant(expected_error is None,"expected failure not observed")
+            result["completed"]+=1
             return value
         except Exception as exc:
             if expected_error and isinstance(exc,expected_error):
-                expected_failures+=1;return None
-            unexpected+=1
+                result["expected_failures"]+=1
+                return None
+            result["unexpected_failures"]+=1
             raise
         finally:
             seconds[name]=seconds.get(name,0)+time.perf_counter()-start
@@ -253,25 +263,27 @@ def mixed_trial(root):
                   publication_date="2026-01-01"))["release_id"];releases.append(r)
         execute("release_assign",lambda r=r:ledger.assign_track(vault,r,tracks[0]["import_id"],1,1))
     for _ in range(10): execute("expected_duplicate_position",lambda:ledger.assign_track(vault,rid,tracks[0]["import_id"],1,1),sqlite3.IntegrityError)
-    for _ in range(50): require(execute("reconciliation",lambda:observatory.reconcile(vault,sid))["verified_coverage_percent"]==100,"mixed reconciliation")
-    for _ in range(32): require(execute("verify",vault.verify)["ok"],"mixed verification")
+    for _ in range(50): execute("reconciliation",lambda:invariant(observatory.reconcile(vault,sid)["verified_coverage_percent"]==100,"mixed reconciliation"))
+    for _ in range(32): execute("verify",lambda:invariant(vault.verify()["ok"],"mixed verification"))
     for i in range(3): execute("export",lambda i=i:foundry.export_package(vault,rid,root/f"export{i}",approved=True))
     for i in range(3):
         backup=root/f"backup{i}";execute("backup",lambda backup=backup:phoenix.create(vault,backup,approved=True));backups.append(backup)
     for i in range(2):
-        dest=root/f"restore{i}";execute("restore",lambda dest=dest:phoenix.restore(backups[-1],dest,approved=True))
-        require(Vault(dest).verify()["ok"],"restored mixed vault")
-    require(attempted==1000 and completed+expected_failures==attempted,"mixed operation accounting")
-    final=vault.verify();require(final["ok"],"mixed final integrity")
-    return {"attempted":attempted,"completed":completed,"expected_failures":expected_failures,
-            "unexpected_failures":unexpected,"invariant_violations":0,"operations":operations,
-            "seconds_by_operation":{k:round(v,6) for k,v in seconds.items()},
-            "final_integrity":final,"actual_import_operations_per_second":round(100/max(seconds["import"],0.000001),2)}
+        dest=root/f"restore{i}"
+        def restore():
+            phoenix.restore(backups[-1],dest,approved=True)
+            invariant(Vault(dest).verify()["ok"],"restored mixed vault")
+        execute("restore",restore)
+    invariant(result["attempted"]==1000 and result["completed"]+result["expected_failures"]==1000,
+              "mixed operation accounting")
+    result["final_integrity"]=vault.verify()
+    invariant(result["final_integrity"]["ok"],"mixed final integrity")
+    result["actual_import_operations_per_second"]=round(100/max(seconds["import"],0.000001),2)
+    result["seconds_by_operation"]={k:round(v,6) for k,v in seconds.items()}
 
-def adversarial_trial(root):
+def adversarial_trial(root,tests):
     vault,rid,sid,tracks=reference_album(root)
     backup=root/"backup";phoenix.create(vault,backup,approved=True)
-    tests={}
     def fault(name,fn):
         target=root/("fault-"+name);shutil.copytree(backup,target)
         fn(target)
@@ -299,7 +311,6 @@ def adversarial_trial(root):
     fault("corrupt_receipt_rehashed",db_fault("UPDATE acquisition_receipts SET receipt='{}'"))
     fault("broken_foreign_key_rehashed",db_fault("UPDATE release_tracks SET import_id='missing'"))
     fault("invalid_schema_rehashed",db_fault("PRAGMA user_version=99"))
-    return tests
 
 def inspect_console(vault,rid):
     with console.Console(vault,0) as server:
@@ -338,7 +349,7 @@ def rehearsal(root,isolation=None):
             "package_id":result["package_id"],"payload_manifests_equal":True,
             "console":inspected,"isolation":isolation,"owner_acceptance":False,"legal_clearance":False}
 
-def isolated_child(parent_ns,drop_uid=None,drop_gid=None):
+def isolated_child(parent_ns,drop_uid=None,drop_gid=None,evidence_dir=None):
     # Bring up only loopback in the new namespace, then drop privileges if required.
     current=os.readlink("/proc/self/ns/net")
     if current==parent_ns or {n for _,n in socket.if_nameindex()}!={"lo"}:
@@ -355,17 +366,19 @@ def isolated_child(parent_ns,drop_uid=None,drop_gid=None):
     evidence={"parent_netns":parent_ns,"child_netns":current,"interfaces":[n for _,n in socket.if_nameindex()],
               "default_routes":routes,"clean_home":True,"environment_keys":sorted(os.environ),
               "effective_uid":os.geteuid(),"provider_credentials_available":False}
-    with tempfile.TemporaryDirectory(prefix="sovereignty-isolated-") as tmp:
-        result=rehearsal(Path(tmp),evidence)
+    root=Path(tempfile.mkdtemp(prefix="sovereignty-isolated-",dir=evidence_dir))
+    result=rehearsal(root,evidence)
+    shutil.rmtree(root)
     print("ISOLATED_RESULT "+canonical_json(result),flush=True)
 
-def try_isolation():
+def try_isolation(root):
     if not all(shutil.which(x) for x in ("unshare","ip")) or not Path("/proc/self/ns/net").exists():
         return {"disposition":"ENVIRONMENT_BLOCKED","reason":"Linux unshare/ip/net namespace unavailable"}
+    root.mkdir()
     parent=os.readlink("/proc/self/ns/net")
     with tempfile.TemporaryDirectory(prefix="sovereignty-empty-home-") as home:
         env={"PATH":os.environ["PATH"],"HOME":home,"LANG":"C.UTF-8"}
-        child=[sys.executable,str(Path(__file__).resolve()),"--isolated-child",parent]
+        child=[sys.executable,str(Path(__file__).resolve()),"--isolated-child",parent,"--evidence-dir",str(root)]
         commands=[["unshare","--user","--map-root-user","--net",*child]]
         # Ephemeral CI only, if runner permits sudo; drop back to runner UID before fixture work.
         if os.environ.get("GITHUB_ACTIONS")=="true" and shutil.which("sudo") and os.getuid()!=0:
@@ -373,17 +386,21 @@ def try_isolation():
                              *[k+"="+v for k,v in env.items()],*child,
                              "--drop-uid",str(os.getuid()),"--drop-gid",str(os.getgid())])
         blocked=[]
-        for cmd in commands:
-            result=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=180)
-            for line in result.stdout.splitlines():
+        for attempt,cmd in enumerate(commands,1):
+            stdout=root/f"attempt-{attempt}.stdout"
+            stderr=root/f"attempt-{attempt}.stderr"
+            with stdout.open("w") as out, stderr.open("w") as err:
+                result=subprocess.run(cmd,env=env,stdout=out,stderr=err,timeout=180)
+            error=stderr.read_text(errors="replace")
+            for line in stdout.read_text().splitlines():
                 if line.startswith("ISOLATED_RESULT "):
                     require(result.returncode==0,"isolated child failed")
                     return json.loads(line[len("ISOLATED_RESULT "):])
             # Do not downgrade a workload assertion failure to an environmental blocker.
-            if result.returncode!=0 and ("unshare:" in result.stderr or "sudo:" in result.stderr or
-                                        "RTNETLINK" in result.stderr or "ip', 'link', 'set'" in result.stderr):
-                blocked.append(result.stderr.strip()[-400:]);continue
-            raise RuntimeError("isolated rehearsal failed: "+result.stderr[-1000:])
+            if result.returncode!=0 and ("unshare:" in error or "sudo:" in error or
+                                        "RTNETLINK" in error or "ip', 'link', 'set'" in error):
+                blocked.append(error.strip()[-400:]);continue
+            raise RuntimeError("isolated rehearsal failed: "+error[-1000:])
         return {"disposition":"ENVIRONMENT_BLOCKED","reason":"; ".join(blocked)}
 
 def version_command(args):
@@ -399,29 +416,54 @@ def main():
     parser.add_argument("--duplicate-every",type=int,default=4);parser.add_argument("--conflicts",type=int,default=2)
     parser.add_argument("--missing",type=int,default=0);parser.add_argument("--acquisition-states",type=int,default=3)
     parser.add_argument("--isolated-child");parser.add_argument("--drop-uid",type=int);parser.add_argument("--drop-gid",type=int)
+    parser.add_argument("--evidence-dir",type=Path,help=argparse.SUPPRESS)
     args=parser.parse_args()
     if args.isolated_child:
-        isolated_child(args.isolated_child,args.drop_uid,args.drop_gid);return
+        isolated_child(args.isolated_child,args.drop_uid,args.drop_gid,args.evidence_dir);return
     if args.generate:
         vault,releases,sid=seed_fixture(args.generate,recordings=args.recordings,albums=args.albums,
                     editions=args.editions,representations=args.representations,seed=args.seed,
                     metadata_only=args.metadata_only,duplicate_every=args.duplicate_every,
                     conflicts=args.conflicts,missing=args.missing,acquisition_states=args.acquisition_states)
         print(canonical_json({"vault":str(vault.root),"releases":releases,"snapshot":sid,"integrity":vault.verify()}));return
-    with tempfile.TemporaryDirectory(prefix="sovereignty-trials-") as tmp:
-        root=Path(tmp)
-        report={"schema":1,"application_version":__version__,"head":version_command(["git","rev-parse","HEAD"]),
-                "tree":version_command(["git","rev-parse","HEAD^{tree}"]),
-                "environment":{"python":platform.python_version(),"sqlite":sqlite3.sqlite_version,
-                               "platform":platform.platform(),"ffmpeg":version_command(["ffmpeg","-version"]),
-                               "ffprobe":version_command(["ffprobe","-version"]),"uv":version_command(["uv","--version"])},
-                "scale":[scale_trial(root/f"scale-{n}",n,args.seed) for n in (100,1000,10000)],
-                "mixed":mixed_trial(root/"mixed"),"faults":adversarial_trial(root/"faults"),
-                "rehearsal":None}
-        rehearsal_root=root/"rehearsal";rehearsal_root.mkdir()
-        report["rehearsal"]=rehearsal(rehearsal_root)
-        report["network_isolation"]=try_isolation()
+    root=Path(tempfile.mkdtemp(prefix="sovereignty-trials-"))
+    report={"schema":1,"application_version":__version__,"head":version_command(["git","rev-parse","HEAD"]),
+            "tree":version_command(["git","rev-parse","HEAD^{tree}"]),"seed":args.seed,
+            "environment":{"python":platform.python_version(),"sqlite":sqlite3.sqlite_version,
+                           "platform":platform.platform(),"ffmpeg":version_command(["ffmpeg","-version"]),
+                           "ffprobe":version_command(["ffprobe","-version"]),"uv":version_command(["uv","--version"])},
+            "scale":[]}
+    try:
+        for count in (100,1000,10000):
+            stage=f"scale-{count}"
+            result={}
+            report["scale"].append(result)
+            scale_trial(root/stage,count,args.seed,result)
+        stage="mixed"
+        report[stage]={}
+        mixed_trial(root/stage,report[stage])
+        stage="faults"
+        report[stage]={}
+        adversarial_trial(root/stage,report[stage])
+        stage="rehearsal"
+        rehearsal_root=root/stage
+        rehearsal_root.mkdir()
+        report[stage]=rehearsal(rehearsal_root)
+        stage="network_isolation"
+        report[stage]=try_isolation(root/stage)
+    except (Exception, KeyboardInterrupt) as exc:
+        report.update(status="failed", evidence_dir=str(root),
+                      failure={"stage":stage,"type":type(exc).__name__,"message":str(exc)})
+        raise
+    else:
+        report["status"]="passed"
+    finally:
         report["peak_rss_kib_process"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        print("SOVEREIGNTY_TRIALS "+canonical_json(report),flush=True)
+        receipt=canonical_json(report)
+        print("SOVEREIGNTY_TRIALS "+receipt,flush=True)
+        if "failure" in report:
+            (root/"receipt.json").write_text(receipt+"\n",encoding="utf-8")
+            (root/"traceback.txt").write_text(traceback.format_exc(),encoding="utf-8")
+    shutil.rmtree(root)
 
 if __name__=="__main__": main()

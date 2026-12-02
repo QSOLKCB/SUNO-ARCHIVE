@@ -10,6 +10,8 @@ No provider operations are authorized. No actual owner vault is a test input. Ru
 
 The script prints a machine-readable SOVEREIGNTY_TRIALS receipt with exact checkout HEAD/tree, versions, dataset and timings. The CI job executes this on Python 3.13 in addition to the Python 3.11/3.13 regression matrix. CI provisioning may use the network before trials; that is not isolation evidence.
 
+If a workload fails, the command exits nonzero. Its receipt identifies the failed stage and the directory containing the synthetic fixtures, partial metrics in `receipt.json`, and `traceback.txt`. CI attaches this directory to the failed run as a compressed artifact. Successful runs clean up their fixtures.
+
 ## Data and scalability
 
     uv run --locked --offline python scripts/sovereignty_trials.py --generate /private/new-synthetic-directory --recordings 1000 --albums 10 --editions 2 --representations 2 --metadata-only --seed 7
