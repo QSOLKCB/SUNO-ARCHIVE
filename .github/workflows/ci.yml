@@ -20,7 +20,9 @@ jobs:
           (command -v ffprobe && command -v ffmpeg) || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           ffprobe -version
           ffmpeg -version
+      - uses: astral-sh/setup-uv@v5
       - name: Compile and test
         run: |
           python -m compileall -q src archive.py tests
-          python -m unittest discover -s tests -v
+          uv lock --check --offline
+          uv run --locked --offline python -m unittest discover -s tests -v

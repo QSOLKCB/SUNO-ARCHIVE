@@ -15,3 +15,5 @@ CREATOR-INDEPENDENCE-001: restore a separate backup with network and credentials
 ARCHIVE-002 uses an authenticated host handoff for read-only inventory while standalone OAuth/MCP transport remains separately unvalidated. Live owner acceptance is required before claiming production collection coverage.
 
 ARCHIVE-003 candidate provides offline planning, local preservation, durable attempt states and synthetic acquisition/security adapters. Live delivery, standalone authentication, resumable transfer and owner acceptance remain gated by SUNO-002 runtime evidence; no claim of live qualification.
+
+ARCHIVE-004 candidate: additive schema 4, append-only assertions and evidence, release editions and distribution events. Independent review pending.

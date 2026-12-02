@@ -226,9 +226,12 @@ class Vault:
                         "SELECT l.song_id FROM provider_links l JOIN inventory_snapshots s "
                         "ON l.evidence_snapshot=s.id WHERE l.provider != s.provider"):
                         errors.append({"kind": "provider_link_mismatch", "song_id": row[0]})
-                if conn.execute("PRAGMA user_version").fetchone()[0] == 3:
+                if conn.execute("PRAGMA user_version").fetchone()[0] >= 3:
                     from .preservation import verify_ledger
                     errors.extend(verify_ledger(conn))
+                if conn.execute("PRAGMA user_version").fetchone()[0] >= 4:
+                    from .ledger import verify_ledger as verify_provenance
+                    errors.extend(verify_provenance(self, conn))
                 counts = {table: conn.execute("SELECT count(*) FROM " + table).fetchone()[0]
                           for table in ("tracks", "objects", "imports")}
             finally:

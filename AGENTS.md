@@ -24,3 +24,7 @@
 - Strict normalized capability binding, finite expiry, HTTPS and exact observed host, public-only DNS answers, pinned peer/TLS host checks, reject redirects, bounded framing and byte verification. These are synthetic boundary checks, not live TLS/DNS evidence.
 - Archive original bytes with strict MP3/RIFF structure and complete audio decode; no conversion, no lossless fidelity claim. Preserve distinct identities and acquisition provenance.
 - Network and sandbox profile recognition are not proof of connectivity or enforcement. Do not modify the owner's Codex configuration.
+
+## ARCHIVE-004
+
+- Never infer legal rights. Preserve assertion classifications, conflicts and explicit corrections. Keep evidence bytes inert; no active document rendering. No live provider operations or real owner data.
