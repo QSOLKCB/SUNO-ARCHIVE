@@ -17,3 +17,5 @@ ARCHIVE-002 uses an authenticated host handoff for read-only inventory while sta
 ARCHIVE-003 candidate provides offline planning, local preservation, durable attempt states and synthetic acquisition/security adapters. Live delivery, standalone authentication, resumable transfer and owner acceptance remain gated by SUNO-002 runtime evidence; no claim of live qualification.
 
 ARCHIVE-004 candidate: additive schema 4, append-only assertions and evidence, release editions and distribution events. Independent review pending.
+
+ARCHIVE-005 candidate: deterministic original-media export, preflight, separate private/distributor projections and standalone package checksum verification. No conversion or distributor qualification.
