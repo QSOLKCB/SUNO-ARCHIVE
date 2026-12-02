@@ -2,16 +2,16 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.2.0 candidate — ARCHIVE-002: The Catalogue Observatory
+## v0.3.0 candidate — ARCHIVE-003: The Preservation Engine
 
-ARCHIVE-001 remains the offline foundation. ARCHIVE-002 adds a local inventory bridge and reconciliation.
+ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
 Preserve your own authorized local audio files without depending on the original platform. SUNO-ARCHIVE is provider-neutral: Suno, other services, DAWs and historical releases can all supply local files. The archive executable has no network client or download operations. An independently authenticated official MCP host can collect read-only catalogue metadata for local import.
 
 ### Requirements
 
 - Linux/POSIX (initial tested target: Linux); Python 3.11+
-- FFmpeg's `ffprobe` on PATH for imports
+- FFmpeg's `ffprobe` on PATH for imports; both `ffmpeg` and `ffprobe` for preservation
 - uv recommended, not required; zero Python package dependencies
 
 Run from the source checkout. uv may create its local virtual environment on first run; use an already installed Python interpreter for offline execution.
@@ -53,13 +53,13 @@ uv lock --check --offline
 uv run --locked --offline python -m unittest discover -s tests -v
 ```
 
-Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, rights records, full decoder validation, artwork/lyrics, backup automation, release reconstruction and GUI are not yet implemented.
+Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, rights records, full decoder validation for general imports, artwork/lyrics, backup automation, release reconstruction and GUI are not yet implemented.
 
 Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
 ### Catalogue observatory
 
-Back up an existing vault before the explicit, additive migration (new vaults start at schema 2):
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 3):
 
 ```sh
 uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
@@ -70,3 +70,9 @@ uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" rec
 ```
 
 See [the authenticated host handoff](docs/MCP-INVENTORY.md) for exact local format, collection instructions, limits and semantics. Snapshot imports are immutable and idempotent. A link is an explicit owner assertion, not automatic identity proof. Reconciliation rehashes each referenced object once and reports missing or corrupt media separately from unlinked tracks. A zero-item snapshot has undefined percentage. The denominator is the selected observed inventory, not all music ever generated. No downloads or account mutations are implemented; live collection and standalone OAuth are not validated in this phase.
+
+### Preservation engine
+
+See [ARCHIVE-003](docs/PRESERVATION.md) for the local workflow, state machine, security boundary and current evidence limitations. After backing up an existing vault, run `migrate`. The `plan` command is read-only and performs no provider operations. `preserve-file` preserves an owner-authorized local native MP3 or WAV with a matching SHA-256 and length, strict structural checks and full audio decoding. It atomically records media, identity association and a hashed receipt; `receipts` lists persistent attempts and receipts. Original media is never transcoded.
+
+There is no live acquisition command. The normalized response and pinned delivery boundary are exercised only via trusted synthetic adapters. Standalone OAuth, live transfer, actual credit accounting, safe resumption and recovery of ambiguous attempts require separate evidence and owner authorization.

@@ -15,3 +15,12 @@
 - Do not call audio-download, visuals-download, mutation or credit-consuming tools. No raw OAuth tokens, URLs, raw cursors, account IDs or private catalogue artifacts in Git.
 - The local bridge schema is not the official wire schema. Fail on incomplete pagination or duplicate IDs; no automatic title-based linking.
 - Preserve immutable snapshots. Reconciliation is scoped to the selected snapshot and explicit owner-asserted links, not a proof of ownership, rights or complete recovery.
+
+## ARCHIVE-003
+
+- Live delivery and standalone OAuth/MCP remain unqualified. No live download calls or credit consumption without separate owner approval; no unofficial fallback.
+- Plan first; explicit owner attestation for local handoff, explicit initial approval for synthetic tests, exact separate credit approval before confirmation. Durable in-flight state before any adapter invocation; never retry ambiguous calls.
+- No real account tokens, signed URLs, raw responses, media or owner research in Git or acquisition receipts. Never log adapter exception text.
+- Strict normalized capability binding, finite expiry, HTTPS and exact observed host, public-only DNS answers, pinned peer/TLS host checks, reject redirects, bounded framing and byte verification. These are synthetic boundary checks, not live TLS/DNS evidence.
+- Archive original bytes with strict MP3/RIFF structure and complete audio decode; no conversion, no lossless fidelity claim. Preserve distinct identities and acquisition provenance.
+- Network and sandbox profile recognition are not proof of connectivity or enforcement. Do not modify the owner's Codex configuration.

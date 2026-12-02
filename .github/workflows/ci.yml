@@ -17,8 +17,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Ensure FFmpeg
         run: |
-          command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          (command -v ffprobe && command -v ffmpeg) || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           ffprobe -version
+          ffmpeg -version
       - name: Compile and test
         run: |
           python -m compileall -q src archive.py tests

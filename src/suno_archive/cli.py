@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory
+from . import observatory, preservation
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -20,7 +20,7 @@ def main(argv=None):
     imp.add_argument("--title", help="title for new track")
     commands.add_parser("list")
     commands.add_parser("verify")
-    commands.add_parser("migrate", help="upgrade an existing v1 vault to schema v2")
+    commands.add_parser("migrate", help="upgrade an existing v1/v2 vault to schema v3")
     inv = commands.add_parser("inventory-import", help="import a normalized read-only MCP inventory")
     inv.add_argument("source")
     commands.add_parser("inventory-list", help="list preserved inventory snapshots")
@@ -30,6 +30,21 @@ def main(argv=None):
     link.add_argument("track")
     rec = commands.add_parser("reconcile", help="measure local byte coverage of one snapshot")
     rec.add_argument("snapshot")
+    plan = commands.add_parser("plan", help="offline deterministic acquisition plan")
+    plan.add_argument("snapshot")
+    plan.add_argument("--format", choices=preservation.FORMATS, required=True)
+    plan.add_argument("--entitlements", help="optional local JSON mapping song UUID to evidence label")
+    handoff = commands.add_parser("preserve-file", help="preserve an authorized local original")
+    handoff.add_argument("snapshot")
+    handoff.add_argument("song")
+    handoff.add_argument("source")
+    handoff.add_argument("--format", choices=preservation.FORMATS, required=True)
+    handoff.add_argument("--plan-id", required=True)
+    handoff.add_argument("--sha256", required=True)
+    handoff.add_argument("--size", type=int, required=True)
+    handoff.add_argument("--entitlement", choices=preservation.ENTITLEMENTS, default="unknown")
+    handoff.add_argument("--owner-authorized", action="store_true")
+    commands.add_parser("receipts", help="list durable acquisition states and receipts")
     args = parser.parse_args(argv)
     try:
         vault = Vault(args.vault)
@@ -52,6 +67,18 @@ def main(argv=None):
             result = observatory.link(vault, args.snapshot, args.song, args.track)
         elif args.command == "reconcile":
             result = observatory.reconcile(vault, args.snapshot)
+        elif args.command == "plan":
+            hints = observatory.load_inventory(args.entitlements) if args.entitlements else None
+            result = preservation.plan(vault, args.snapshot, args.format, entitlements=hints)
+        elif args.command == "preserve-file":
+            selected = preservation.plan_one(vault, args.snapshot, args.song, args.format,
+                                             entitlement=args.entitlement)
+            if selected["plan_id"] != args.plan_id:
+                raise ValueError("stale or unknown plan id")
+            result = preservation.preserve_file(vault, selected, args.source, args.sha256,
+                                                args.size, approved=args.owner_authorized)
+        elif args.command == "receipts":
+            result = preservation.receipts(vault)
         else:
             result = vault.verify()
         print(json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False))

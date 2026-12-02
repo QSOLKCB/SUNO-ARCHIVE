@@ -44,7 +44,8 @@ class ObservatoryTests(unittest.TestCase):
     def test_migration_preserves_existing_objects(self):
         original = self.media()
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE provider_links; DROP TABLE inventory_items; "
+            conn.executescript("DROP TABLE acquisition_receipts; DROP TABLE acquisition_events; "
+                               "DROP TABLE acquisition_attempts; DROP TABLE provider_links; DROP TABLE inventory_items; "
                                "DROP TABLE inventory_snapshots; PRAGMA user_version=1;")
         self.assertTrue(self.vault.verify()["ok"])
         with self.assertRaisesRegex(ValueError, "migrate"):
