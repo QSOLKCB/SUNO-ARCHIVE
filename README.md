@@ -2,9 +2,11 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.1.0 candidate — ARCHIVE-001: The Independent Vault
+## v0.2.0 candidate — ARCHIVE-002: The Catalogue Observatory
 
-Preserve your own authorized local audio files without depending on the original platform. SUNO-ARCHIVE is provider-neutral: Suno, other services, DAWs and historical releases can all supply local files. No network client, account connection, download allocation or third-party service is used.
+ARCHIVE-001 remains the offline foundation. ARCHIVE-002 adds a local inventory bridge and reconciliation.
+
+Preserve your own authorized local audio files without depending on the original platform. SUNO-ARCHIVE is provider-neutral: Suno, other services, DAWs and historical releases can all supply local files. The archive executable has no network client or download operations. An independently authenticated official MCP host can collect read-only catalogue metadata for local import.
 
 ### Requirements
 
@@ -51,6 +53,20 @@ uv lock --check --offline
 uv run --locked --offline python -m unittest discover -s tests -v
 ```
 
-Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Official MCP access, provider identity, rights records, full decoder validation, artwork/lyrics, backup automation, release reconstruction and GUI are not yet implemented.
+Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, rights records, full decoder validation, artwork/lyrics, backup automation, release reconstruction and GUI are not yet implemented.
 
 Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
+
+### Catalogue observatory
+
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 2):
+
+```sh
+uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
+uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" inventory-import "$HOME/suno-inventory.json"
+uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" inventory-list
+uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" link SNAPSHOT_SHA256 SONG_UUID LOCAL_TRACK_UUID
+uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" reconcile SNAPSHOT_SHA256
+```
+
+See [the authenticated host handoff](docs/MCP-INVENTORY.md) for exact local format, collection instructions, limits and semantics. Snapshot imports are immutable and idempotent. A link is an explicit owner assertion, not automatic identity proof. Reconciliation rehashes each referenced object once and reports missing or corrupt media separately from unlinked tracks. A zero-item snapshot has undefined percentage. The denominator is the selected observed inventory, not all music ever generated. No downloads or account mutations are implemented; live collection and standalone OAuth are not validated in this phase.

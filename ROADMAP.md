@@ -11,3 +11,5 @@
 | 1.0.0 | ARCHIVE-007 — Declaration of Independence | Backup recovery, offline release reconstruction, independent review and owner acceptance |
 
 CREATOR-INDEPENDENCE-001: restore a separate backup with network and credentials unavailable, verify all checksums and reconstruct a distribution-ready release subject to rights and distributor requirements. Not achieved in ARCHIVE-001.
+
+ARCHIVE-002 uses an authenticated host handoff for read-only inventory while standalone OAuth/MCP transport remains separately unvalidated. Live owner acceptance is required before claiming production collection coverage.
