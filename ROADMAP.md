@@ -1,0 +1,13 @@
+# Creator sovereignty roadmap
+
+| Version | Mission | Objective |
+| --- | --- | --- |
+| 0.1.0 | ARCHIVE-001 — The Independent Vault | Offline SQLite catalogue, local import, byte deduplication, probe metadata and integrity |
+| 0.2.0 | ARCHIVE-002 — The Catalogue Observatory | Authorized read-only inventory, pagination and reconciliation |
+| 0.3.0 | ARCHIVE-003 — The Preservation Engine | Official, allocation-aware acquisition after runtime qualification |
+| 0.4.0 | ARCHIVE-004 — The Provenance Ledger | Rights evidence, lyrics, history, ISRC, UPC and distribution records |
+| 0.5.0 | ARCHIVE-005 — The Release Reconstruction Foundry | Offline release packaging |
+| 0.6.0 | ARCHIVE-006 — The Creator's Console | Local browser interface and completeness |
+| 1.0.0 | ARCHIVE-007 — Declaration of Independence | Backup recovery, offline release reconstruction, independent review and owner acceptance |
+
+CREATOR-INDEPENDENCE-001: restore a separate backup with network and credentials unavailable, verify all checksums and reconstruct a distribution-ready release subject to rights and distributor requirements. Not achieved in ARCHIVE-001.
