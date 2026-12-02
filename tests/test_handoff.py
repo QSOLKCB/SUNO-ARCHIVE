@@ -234,10 +234,14 @@ class NativeFormatTests(unittest.TestCase):
             inbox=root/"inbox";inbox.mkdir()
             wav=audio(inbox/"recording.wav")
             def encode(args,target):
-                subprocess.run(["ffmpeg","-nostdin","-v","error","-threads","1",*args,str(target)],
-                               check=True,timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                try:
+                    subprocess.run(["ffmpeg","-nostdin","-v","error","-threads","1",*args,str(target)],
+                                   check=True,timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                except subprocess.CalledProcessError as exc:
+                    self.fail("synthetic fixture encoder failed: "+exc.stderr.decode("utf-8",errors="replace"))
+            # Explicit MP4 muxer: FFmpeg otherwise selects ipod for .m4a and rejects Opus.
             encode(["-i",str(wav),"-c:a","libmp3lame"],inbox/"recording.mp3")
-            encode(["-i",str(wav),"-ar","48000","-c:a","libopus","-strict","-2"],inbox/"recording.m4a")
+            encode(["-i",str(wav),"-ar","48000","-c:a","libopus","-strict","-2","-f","mp4"],inbox/"recording.m4a")
             encode(["-f","lavfi","-i","color=c=black:s=64x64:r=10:d=0.3","-i",str(wav),
                     "-c:v","mpeg4","-c:a","aac","-shortest"],inbox/"recording.mp4")
             plan=h.plan(vault,inbox)
