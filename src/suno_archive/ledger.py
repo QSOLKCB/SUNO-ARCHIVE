@@ -100,13 +100,17 @@ def current_ids(conn,kind,identity,field):
         "AND NOT EXISTS(SELECT 1 FROM assertions b WHERE b.supersedes=a.id) ORDER BY a.id",
         (identity,field))]
 
+def assertion_text(classification, value):
+    if classification not in ("UNKNOWN", "DISPUTED", "INFERRED") and isinstance(value, str) and value.strip():
+        return value
+    return None
+
 def effective_text(dossier,field,original):
     rows=[a for a in dossier["assertions"] if a["field"]==field]
     superseded={a["supersedes"] for a in rows if a["supersedes"]}
     active=[a for a in rows if a["id"] not in superseded]
-    if (len(active)==1 and active[0]["classification"] not in ("UNKNOWN","DISPUTED","INFERRED")
-            and isinstance(active[0]["value"],str) and active[0]["value"].strip()):
-        return active[0]["value"]
+    if len(active)==1:
+        return assertion_text(active[0]["classification"], active[0]["value"]) or original
     return original
 
 def assertion(vault, kind, identity, field, classification, value, *, supersedes=None,

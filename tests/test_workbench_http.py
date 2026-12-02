@@ -7,7 +7,7 @@ import http.client
 
 from test_ledger import album
 from test_vault import audio
-from suno_archive.console import Console
+from suno_archive.console import Console, MAX_BATCH_BODY
 from suno_archive.vault import Vault
 
 class WorkbenchHTTPTests(unittest.TestCase):
@@ -60,3 +60,35 @@ class WorkbenchHTTPTests(unittest.TestCase):
         payload={"approved":True,"request_id":"5"*32,"operation":"release-track",
                  "args":{"release":new["release_id"],"import_id":imp,"disc":1,"position":1}}
         self.assertEqual(self.request("/api/edit",payload)[0],201)
+
+    def test_large_selected_batch(self):
+        decisions = {}
+        for i in range(150):
+            name = f"lyrics-{i}.txt"
+            (self.inbox / name).write_text("Synthetic lyrics")
+            decisions[name] = {"subject_kind": "track", "subject_id": self.tracks[0]["track_id"],
+                               "role": "lyrics", "sensitive": True}
+        status, plan = self.request("/api/batch-plan")
+        self.assertEqual(status, 200)
+        payload = {"approved": True, "request_id": "6"*32, "plan_id": plan["plan_id"],
+                   "decisions": decisions}
+        self.assertGreater(len(json.dumps(payload, separators=(",", ":"))), 16384)
+        status, result = self.request("/api/batch-apply", payload)
+        self.assertEqual(status, 201, result)
+        self.assertEqual({item["name"]: item["state"] for item in result["items"]},
+                         dict.fromkeys(decisions, "completed"))
+
+    def test_route_specific_request_limits(self):
+        payload = {"approved": True, "request_id": "7"*32, "operation": "assert", "args": {
+            "kind": "track", "identity": self.tracks[0]["track_id"], "field": "owner_notes",
+            "classification": "OWNER_ASSERTED", "value": "x"*16384, "supersedes": None,
+            "evidence_id": None, "expected_current": []}}
+        self.assertEqual(self.request("/api/edit", payload)[0], 400)
+
+        # An oversized declared length must be rejected before waiting for any bytes.
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/batch-apply", headers={
+            "Origin": self.server.origin, "Content-Type": "application/json",
+            "X-CSRF-Token": self.server.csrf, "Content-Length": str(MAX_BATCH_BODY + 1)})
+        self.assertEqual(conn.getresponse().status, 400)

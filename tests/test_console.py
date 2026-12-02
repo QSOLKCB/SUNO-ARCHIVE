@@ -6,6 +6,8 @@ import tempfile
 import threading
 import unittest
 
+from urllib.parse import urlencode
+
 from test_ledger import album
 from suno_archive.console import Console
 from suno_archive import ledger
@@ -60,13 +62,39 @@ class ConsoleTests(unittest.TestCase):
         with patch("suno_archive.vault.inspect_media",return_value={"format":{"format_name":"wav"},"streams":[]}):
             self.vault.import_file(audio(self.root/"hostile.wav",55),title=title)
         self.start()
-        from urllib.parse import urlencode
         result=json.loads(self.request("/api/catalogue?"+urlencode({"search":title}))[2])
         self.assertEqual(result["tracks"][0]["title"],title)
         result=json.loads(self.request("/api/catalogue?"+urlencode({"search":"' OR 1=1 --"}))[2])
         self.assertEqual(result["tracks"],[])
         self.assertIn(b"textContent",self.request("/app.js")[2])
         self.assertNotIn(b"innerHTML",self.request("/app.js")[2])
+
+    def test_corrected_metadata_in_listings_and_filters(self):
+        tid = self.tracks[1]["track_id"]
+        first = ledger.assertion(self.vault, "track", tid, "title", "OWNER_ASSERTED", "Temporary")
+        ledger.assertion(self.vault, "track", tid, "title", "OWNER_ASSERTED", "A recording",
+                         supersedes=first["id"])
+        ledger.create_release(self.vault, "Middle", "First", "album", "Other")
+        for field, value in (("title", "A release"), ("artist", "Amended"), ("release_version", "Second")):
+            ledger.assertion(self.vault, "release", self.rid, field, "OWNER_ASSERTED", value)
+        self.start()
+
+        def listing(**query):
+            return json.loads(self.request("/api/catalogue?" + urlencode(query))[2])["tracks"]
+
+        self.assertEqual(listing()[0]["id"], tid)
+        tracks = listing(search="RECORDING", artist="amended", album="a release")
+        self.assertEqual([(t["id"], t["title"]) for t in tracks], [(tid, "A recording")])
+        for query in ({"search": "Temporary"}, {"search": "track2"}, {"album": "Synthetic Album"},
+                      {"artist": "Synthetic Artist"}):
+            self.assertEqual(listing(**query), [])
+        release = json.loads(self.request("/api/releases")[2])["releases"][0]
+        self.assertEqual((release["id"], release["title"], release["artist"], release["edition"]),
+                         (self.rid, "A release", "Amended", "Second"))
+
+        ledger.assertion(self.vault, "track", tid, "title", "DISPUTED", "Another title")
+        self.assertEqual(listing(search="track2")[0]["id"], tid)
+        self.assertEqual(listing(search="A recording"), [])
 
     def test_ranges_and_missing_media(self):
         self.start(); path="/media/"+self.tracks[0]["sha256"]

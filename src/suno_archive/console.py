@@ -15,6 +15,8 @@ from .vault import canonical_json
 
 PAGE=50
 MAX_BODY=16384
+# A decision can include a 255-character filename (up to 12 JSON escape bytes per character).
+MAX_BATCH_BODY = 1024 + workbench.MAX_ITEMS * 4096
 MAX_RANGE=8*1024*1024
 WEB=Path(__file__).resolve().parents[2]/"web"
 STATIC={"/":("index.html","text/html; charset=utf-8"),
@@ -85,6 +87,34 @@ def dashboard(vault):
         result["live_acquisition"]="LIVE_ACQUISITION_UNQUALIFIED"
         return result
 
+# Resolve each field before searching, sorting or paginating. A competing assertion
+# still counts even when its classification or value cannot supply display text.
+LISTING_METADATA = """
+WITH corrections AS (
+    SELECT track_id, release_id, field, assertion_text(classification, value) AS text_value
+    FROM assertions
+    WHERE field IN ('title', 'artist', 'release_version')
+      AND id NOT IN (SELECT supersedes FROM assertions WHERE supersedes IS NOT NULL)
+    GROUP BY track_id, release_id, field
+    HAVING count(*) = 1
+), listed_tracks AS (
+    SELECT t.id, coalesce(c.text_value, t.title) AS title, t.created_at
+    FROM tracks t LEFT JOIN corrections c ON c.track_id = t.id AND c.field = 'title'
+), listed_releases AS (
+    SELECT r.id, coalesce(t.text_value, r.title) AS title, coalesce(a.text_value, r.artist) AS artist,
+           coalesce(e.text_value, r.edition) AS edition, r.kind, r.parent_id
+    FROM releases r
+    LEFT JOIN corrections t ON t.release_id = r.id AND t.field = 'title'
+    LEFT JOIN corrections a ON a.release_id = r.id AND a.field = 'artist'
+    LEFT JOIN corrections e ON e.release_id = r.id AND e.field = 'release_version'
+)
+"""
+
+def listing_rows(conn, sql, args):
+    conn.create_function("assertion_text", 2,
+                         lambda classification, value: ledger.assertion_text(classification, json.loads(value)))
+    return [dict(row) for row in conn.execute(LISTING_METADATA + sql, args)]
+
 def catalogue(vault,q):
     page=bounded_int(q.get("page","1"),1,100000)
     clauses=[]; args=[]
@@ -92,11 +122,11 @@ def catalogue(vault,q):
         clauses.append("instr(lower(t.title),lower(?))>0"); args.append(q["search"])
     if q.get("artist"):
         clauses.append("EXISTS(SELECT 1 FROM imports i JOIN release_tracks rt ON rt.import_id=i.id "
-                       "JOIN releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.artist),lower(?))>0)")
+                       "JOIN listed_releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.artist),lower(?))>0)")
         args.append(q["artist"])
     if q.get("album"):
         clauses.append("EXISTS(SELECT 1 FROM imports i JOIN release_tracks rt ON rt.import_id=i.id "
-                       "JOIN releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.title),lower(?))>0)")
+                       "JOIN listed_releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.title),lower(?))>0)")
         args.append(q["album"])
     if q.get("format"):
         clauses.append("EXISTS(SELECT 1 FROM imports i JOIN objects o ON o.digest=i.digest "
@@ -115,12 +145,12 @@ def catalogue(vault,q):
         clauses.append("(NOT EXISTS(SELECT 1 FROM imports i WHERE i.track_id=t.id) OR EXISTS("
                        "SELECT 1 FROM imports i JOIN objects o ON o.digest=i.digest WHERE i.track_id=t.id "
                        "AND local_present(o.digest,o.size)=0))")
-    sql="SELECT t.id,t.title,t.created_at FROM tracks t"
+    sql="SELECT t.id,t.title,t.created_at FROM listed_tracks t"
     if clauses: sql+=" WHERE "+" AND ".join(clauses)
     with ledger.transaction(vault,write=False) as conn:
         conn.create_function("local_present",2,lambda digest,size:present(vault,digest,size))
-        rows=[dict(r) for r in conn.execute(sql+" ORDER BY t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?",
-                                          (*args,PAGE+1,(page-1)*PAGE))]
+        rows=listing_rows(conn, sql+" ORDER BY t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?",
+                          (*args,PAGE+1,(page-1)*PAGE))
         return {"page":page,"more":len(rows)>PAGE,"tracks":rows[:PAGE]}
 
 def track(vault,tid):
@@ -149,8 +179,8 @@ def track(vault,tid):
 def releases(vault,q):
     page=bounded_int(q.get("page","1"),1,100000)
     with ledger.transaction(vault,write=False) as conn:
-        rows=[dict(r) for r in conn.execute("SELECT id,title,edition,artist,kind,parent_id FROM releases "
-              "ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?",(PAGE+1,(page-1)*PAGE))]
+        rows=listing_rows(conn, "SELECT id,title,edition,artist,kind,parent_id FROM listed_releases "
+                          "ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?", (PAGE+1,(page-1)*PAGE))
         return {"page":page,"more":len(rows)>PAGE,"releases":rows[:PAGE]}
 
 class Console(HTTPServer):
@@ -325,7 +355,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.headers.get_all("Transfer-Encoding") is not None or
                     len(self.headers.get_all("Content-Length") or [])!=1):
                 raise ValueError("invalid body framing")
-            length=bounded_int(self.headers["Content-Length"],1,MAX_BODY)
+            limit = MAX_BATCH_BODY if path == "/api/batch-apply" else MAX_BODY
+            length=bounded_int(self.headers["Content-Length"],1,limit)
             raw=self.rfile.read(length)
             if len(raw)!=length: raise ValueError("short body")
             value=json.loads(raw,object_pairs_hook=observatory.unique_keys,parse_constant=observatory.reject_constant)
