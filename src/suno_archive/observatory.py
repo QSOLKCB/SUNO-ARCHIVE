@@ -207,6 +207,14 @@ def link(vault, snapshot_id, song_id, track_id):
                 raise ValueError("song not in selected snapshot")
             if conn.execute("SELECT 1 FROM tracks WHERE id=?", (track_id,)).fetchone() is None:
                 raise ValueError("unknown local track")
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= 8:
+                conflict = conn.execute(
+                    "SELECT 1 FROM imports i JOIN handoff_bindings b ON b.import_id=i.id "
+                    "JOIN handoff_items h ON h.id=b.item_id WHERE i.track_id=? "
+                    "AND json_extract(h.receipt,'$.resource_id') != ? LIMIT 1",
+                    (track_id, song_id)).fetchone()
+                if conflict:
+                    raise ValueError("song conflicts with a declared handoff resource")
             old = conn.execute("SELECT track_id FROM provider_links WHERE provider=? AND song_id=?",
                                (row["provider"], song_id)).fetchone()
             if old is not None and old[0] != track_id:

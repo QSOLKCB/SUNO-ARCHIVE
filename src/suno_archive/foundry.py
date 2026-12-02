@@ -132,8 +132,8 @@ def assess(vault, data, mode, selected):
             issues.append("missing_or_corrupt_audio:"+t["import_id"])
         else:
             try:
-                meta=(validate_local(object_path(vault.root,t["digest"]),fmt,t["size"]) if fmt in ("m4a","mp4")
-                      else validate_media(object_path(vault.root,t["digest"]),fmt,t["size"]))
+                validator = validate_local if t.get("handoff") or fmt in ("m4a","mp4") else validate_media
+                meta = validator(object_path(vault.root,t["digest"]),fmt,t["size"])
                 copies.append((name,object_path(vault.root,t["digest"]),t["digest"],t["size"]))
                 tracks.append({"disc":t["disc"],"position":t["position"],"title":safe_text(t["title"]),
                                "track_id":t["track_id"],"path":name,"sha256":t["digest"],
@@ -209,7 +209,8 @@ def assess(vault, data, mode, selected):
 
 def preflight(vault,rid,mode="private",selected=()):
     with ledger.transaction(vault,write=False) as conn:
-        return assess(vault,ledger.release_conn(conn,rid),mode,selected)[0]
+        data = ledger.release_conn(conn, rid, public_titles=(mode == "distributor"))
+        return assess(vault,data,mode,selected)[0]
 
 def safe_destination(vault,destination):
     dest=Path(destination).expanduser().absolute()
@@ -288,7 +289,7 @@ def export_package(vault,rid,destination,*,mode="private",selected=(),approved=F
     stage=None
     try:
         with ledger.transaction(vault) as conn:
-            data=ledger.release_conn(conn,rid)
+            data=ledger.release_conn(conn,rid,public_titles=(mode == "distributor"))
             report,meta,copies=assess(vault,data,mode,selected)
             if report["blocking"]:
                 raise ValueError("reconstruction blocked: "+", ".join(report["blocking"]))

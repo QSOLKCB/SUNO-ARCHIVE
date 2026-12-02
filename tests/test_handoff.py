@@ -74,6 +74,46 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(object_path(self.vault.root,sha(self.data)).read_bytes(),self.data)
         self.assertTrue(self.vault.verify()["ok"])
 
+    def test_inventory_link_respects_locally_bound_resource(self):
+        claim = {"resource_id": A, "binding": {"mode": "local", "track_id": None}}
+        entry = self.apply(declaration={"source": "official_browser", "claims": {"0": claim}})["items"][0]
+        track = entry["binding"]["track_id"]
+        with self.assertRaisesRegex(ValueError, "declared handoff resource"):
+            o.link(self.vault, self.snapshot, B, track)
+        self.assertEqual(o.reconcile(self.vault, self.snapshot)["counts"]["unlinked"], 2)
+        o.link(self.vault, self.snapshot, A, track)
+        self.assertTrue(self.vault.verify()["ok"])
+        # Old candidates could already contain the contradictory association.
+        with closing(self.vault._connect()) as conn:
+            conn.execute("UPDATE provider_links SET song_id=? WHERE track_id=?", (B, track))
+        self.assertIn("handoff_ledger_integrity", [e["kind"] for e in self.vault.verify()["errors"]])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_distributor_uses_explicit_track_title_and_bounded_validation(self):
+        source = audio(self.root / "private-session-notes.wav")
+        claim = {"binding": {"mode": "local", "track_id": None}}
+        bound = self.apply(source, {"source": "authorized_local", "claims": {"0": claim}})["items"][0]["binding"]
+        release = ledger.create_release(self.vault, "Synthetic", "First", "album", "Artist",
+                                        publication_date="2026-01-01")["release_id"]
+        ledger.assign_track(self.vault, release, bound["import_id"], 1, 1)
+        # The fallback belongs to the track, including its other representations.
+        alternate = self.vault.import_file(source, track_id=bound["track_id"])
+        ledger.assign_track(self.vault, release, alternate["import_id"], 1, 2)
+        cover = self.root / "cover.png"
+        cover.write_bytes(b"\x89PNG\r\n\x1a\n")
+        ledger.attach(self.vault, "release", release, "artwork", cover, sensitive=False)
+        dest = self.root / "package"
+        with patch.object(foundry, "validate_local", wraps=validate_local) as validated:
+            foundry.export_package(self.vault, release, dest, mode="distributor", approved=True)
+            validated.assert_called_once()
+        public = (dest / "RELEASE.json").read_text()
+        self.assertNotIn(source.stem, public)
+        self.assertEqual([t["title"] for t in json.loads(public)["tracks"]], ["Local recording"] * 2)
+        self.assertEqual(ledger.release_detail(self.vault, release)["tracks"][0]["title"], source.stem)
+        ledger.assertion(self.vault, "track", bound["track_id"], "title", "OWNER_ASSERTED", "Public title")
+        preflight = foundry.preflight(self.vault, release, mode="distributor")
+        self.assertEqual([t["title"] for t in preflight["tracks"]], ["Public title"] * 2)
+
     def test_host_receipt_and_secret_exclusion(self):
         base={"source":"mcp_host","host_receipt":{"schema":1,"resource_id":A,"requested_format":"wav",
               "sha256":sha(self.data),"size":len(self.data),"http_status":200},

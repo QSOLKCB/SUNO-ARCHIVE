@@ -543,6 +543,10 @@ def verify_receipts(conn):
                         if not link or link[0]!=value["track_id"]: raise ValueError("provider binding projection")
                     elif value["mode"]!="local" or value["snapshot_id"] is not None or value["song_id"] is not None:
                         raise ValueError("invalid binding mode")
+                    elif receipt["resource_id"] is not None and conn.execute(
+                            "SELECT 1 FROM provider_links WHERE provider='suno' AND track_id=? AND song_id!=?",
+                            (value["track_id"], receipt["resource_id"])).fetchone():
+                        raise ValueError("linked song conflicts with declared handoff resource")
         except (ValueError,TypeError,KeyError,AttributeError,IndexError,RecursionError):
             errors.append({"kind":"handoff_ledger_integrity","run_id":row["id"]})
     return errors

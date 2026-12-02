@@ -39,7 +39,7 @@ Accepted binding shapes:
     {"mode":"provider","snapshot_id":"SNAPSHOT_SHA256","song_id":"00000000-0000-4000-8000-000000000001"}
     {"mode":"evidence","subject_kind":"track","subject_id":"TRACK_UUID","role":"lyrics","sensitive":true}
 
-Use actual local IDs in private input. Provider binding validates the selected snapshot, enforces a declared-resource match when present and reuses an existing explicit provider track. An existing provider-linked track requires provider binding, not local shortcut. Sidecar attachment is explicit after intake; the original ZIP remains private evidence. A binding is append-only and one-time per receipt; no automatic merges or reassignments. Unknown rights remain unknown and can be recorded independently in the provenance ledger. Album sequencing, credits, artwork and release preparation use existing workflows.
+Use actual local IDs in private input. Provider binding validates the selected snapshot, enforces a declared-resource match when present and reuses an existing explicit provider track. An existing provider-linked track requires provider binding, not local shortcut. A later inventory link must agree with every declared resource on the local track. Sidecar attachment is explicit after intake; the original ZIP remains private evidence. A binding is append-only and one-time per receipt; no automatic merges or reassignments. Unknown rights remain unknown and can be recorded independently in the provenance ledger. Album sequencing, credits, artwork and release preparation use existing workflows.
 
 ## Optional authenticated host handoff
 
