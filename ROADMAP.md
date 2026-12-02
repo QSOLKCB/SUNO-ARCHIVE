@@ -8,9 +8,12 @@
 | 0.4.0 | ARCHIVE-004 — The Provenance Ledger | Rights evidence, lyrics, history, ISRC, UPC and distribution records |
 | 0.5.0 | ARCHIVE-005 — The Release Reconstruction Foundry | Offline release packaging |
 | 0.6.0 | ARCHIVE-006 — The Creator's Console | Local browser interface and completeness |
-| 1.0.0 | ARCHIVE-007 — Declaration of Independence | Backup recovery, offline release reconstruction, independent review and owner acceptance |
+| 0.7.0 | ARCHIVE-007A — The Phoenix Protocol | Portable backup, verification, comparison and restoration |
+| 0.8.0 | ARCHIVE-007B — The Studio Workbench | Daily-use local workflows and batch import |
+| 0.9.0 | ARCHIVE-007C — The Sovereignty Trials | Adversarial, endurance and offline recovery rehearsal |
+| 1.0.0 | Declaration of Independence | Independent exact-head review and actual owner acceptance |
 
-CREATOR-INDEPENDENCE-001: restore a separate backup with network and credentials unavailable, verify all checksums and reconstruct a distribution-ready release subject to rights and distributor requirements. Not achieved in ARCHIVE-001.
+CREATOR-INDEPENDENCE-001: restore a separate backup with network and credentials unavailable, verify all checksums and reconstruct a distribution-ready release subject to rights and distributor requirements. Not yet achieved.
 
 ARCHIVE-002 uses an authenticated host handoff for read-only inventory while standalone OAuth/MCP transport remains separately unvalidated. Live owner acceptance is required before claiming production collection coverage.
 
@@ -21,3 +24,5 @@ ARCHIVE-004 candidate: additive schema 4, append-only assertions and evidence, r
 ARCHIVE-005 candidate: deterministic original-media export, preflight, separate private/distributor projections and standalone package checksum verification. No conversion or distributor qualification.
 
 ARCHIVE-006 candidate: local loopback dashboard, catalogue and release browsing, audio/artwork, verification and confirmed export. HTTP contract tests; browser acceptance pending. ARCHIVE-007 remains unqualified.
+
+ARCHIVE-007A candidate: schema 5 vault identity, SQLite backup and verified no-clobber restoration. Owner acceptance and isolation qualification remain pending.

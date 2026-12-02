@@ -232,6 +232,13 @@ class Vault:
                 if conn.execute("PRAGMA user_version").fetchone()[0] >= 4:
                     from .ledger import verify_ledger as verify_provenance
                     errors.extend(verify_provenance(self, conn))
+                if conn.execute("PRAGMA user_version").fetchone()[0] >= 5:
+                    import re
+                    identities = list(conn.execute("SELECT singleton,id FROM vault_identity"))
+                    if (len(identities) != 1 or identities[0][0] != 1
+                            or not isinstance(identities[0][1], str)
+                            or not re.fullmatch("[0-9a-f]{32}", identities[0][1])):
+                        errors.append({"kind": "vault_identity_integrity"})
                 counts = {table: conn.execute("SELECT count(*) FROM " + table).fetchone()[0]
                           for table in ("tracks", "objects", "imports")}
             finally:

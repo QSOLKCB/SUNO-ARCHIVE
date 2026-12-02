@@ -36,3 +36,7 @@
 ## ARCHIVE-006
 
 - Loopback only, exact Host, same-origin mutation and CSRF token, read-only default. No generic filesystem, uploads, provider calls or active document rendering. No CDN or frontend dependencies. Explicit export root and confirmation.
+
+## ARCHIVE-007A
+
+- Backups preserve the complete private catalogue and referenced objects under a coherent SQLite reservation. Do not include orphan/staging data, silently repair, overwrite, or restore into the source. Refuse incomplete traversal. Verification is consistency, not signed authenticity. Never commit backups or real vault data.
