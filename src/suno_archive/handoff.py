@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import shutil
 import stat
 import struct
 import tempfile
@@ -28,6 +29,7 @@ SIDE_EXT={".txt",".png",".jpg",".jpeg",".pdf",".json",".md",".csv"}
 MAX_DIRECTORY=500
 MAX_BATCH=2*1024**3
 MAX_DECLARATION=2*1024**2
+FREE_RESERVE=16*1024**2
 DIR_FLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
 
 def require(conn):
@@ -73,12 +75,17 @@ def safe_source(vault,source):
         raise ValueError("source must be outside Git")
     return path
 
+def check_free(path,size):
+    if shutil.disk_usage(path).free<size+FREE_RESERVE:
+        raise OSError("insufficient staging space")
+
 def snapshot_file(parent,name,target,limit):
     fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
     with os.fdopen(fd,"rb") as src:
         before=os.fstat(src.fileno())
         if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=limit:
             raise ValueError("source is not a bounded regular file")
+        check_free(target.parent,before.st_size)
         h=hashlib.sha256();total=0
         with target.open("xb") as out:
             while total<before.st_size:
@@ -186,6 +193,11 @@ def binding_value(value):
         if value["track_id"] is not None: observatory.canonical_id(value["track_id"])
     elif value.get("mode")=="provider" and set(value)=={"mode","snapshot_id","song_id"}:
         hexhash(value["snapshot_id"]);observatory.canonical_id(value["song_id"])
+    elif value.get("mode")=="evidence" and set(value)=={"mode","subject_kind","subject_id","role","sensitive"}:
+        if (value["subject_kind"] not in ("track","release") or value["role"] not in ledger.ROLES
+                or type(value["sensitive"]) is not bool):
+            raise ValueError("invalid evidence binding")
+        observatory.canonical_id(value["subject_id"])
     else: raise ValueError("invalid binding")
     return value
 
@@ -239,6 +251,7 @@ def declaration(value,plan):
         binding=claim.get("binding")
         if binding is not None:
             binding_value(binding)
+            if binding["mode"]=="evidence": raise ValueError("audio claim cannot bind as evidence")
             if binding["mode"]=="provider" and resource is not None and binding["song_id"]!=resource:
                 raise ValueError("declared resource and binding mismatch")
         normalized[key]={"resource_id":resource,"requested_format":requested,"binding":binding}
@@ -332,6 +345,7 @@ def publish_object(vault,conn,entry,source,metadata):
 
 def check_binding(conn,value,claim):
     binding_value(value)
+    if value["mode"]=="evidence": raise ValueError("audio binding required")
     if value["mode"]=="provider":
         if claim is not None and value["song_id"]!=claim: raise ValueError("declared resource mismatch")
         _,items=observatory.verify_snapshot(conn,value["snapshot_id"])
@@ -363,7 +377,25 @@ def bind_conn(vault,conn,item_id,entry,claim,value):
     conn.execute("INSERT INTO imports VALUES (?,?,?,?,?)",(imp,track,sha,"handoff:"+item_id,now()))
     record={"item_id":item_id,"import_id":imp,"track_id":track,"mode":value["mode"],
             "snapshot_id":snapshot,"song_id":song,"identity_evidence":"OWNER_ASSERTED","bound_at":now()}
-    conn.execute("INSERT INTO handoff_bindings VALUES (?,?,?,?)",(item_id,imp,canonical_json(record),digest(record)))
+    conn.execute("INSERT INTO handoff_bindings VALUES (?,?,NULL,?,?)",(item_id,imp,canonical_json(record),digest(record)))
+    return record
+
+def bind_evidence_conn(vault,conn,item_id,entry,value):
+    binding_value(value)
+    if value["mode"]!="evidence" or entry["kind"]!="evidence":
+        raise ValueError("only inert sidecars may be attached as evidence")
+    track,release=ledger.subject(conn,value["subject_kind"],value["subject_id"])
+    if conn.execute("SELECT 1 FROM handoff_bindings WHERE item_id=?",(item_id,)).fetchone():
+        raise ValueError("handoff item already bound")
+    sha,size=entry["sha256"],entry["size"]
+    with dir_fd(vault.root) as root,child_dir(root,"evidence") as store,child_dir(store,"sha256") as storage,child_dir(storage,sha[:2]) as shard:
+        verify_at(shard,sha,sha,size)
+    eid=str(uuid.uuid4());recorded=now()
+    conn.execute("INSERT INTO evidence_links VALUES (?,?,?,?,?,?,?)",
+                 (eid,sha,track,release,value["role"],recorded,int(value["sensitive"])))
+    record={"item_id":item_id,"evidence_id":eid,"mode":"evidence","track_id":track,
+            "release_id":release,"role":value["role"],"sensitive":value["sensitive"],"bound_at":recorded}
+    conn.execute("INSERT INTO handoff_bindings VALUES (?,NULL,?,?,?)",(item_id,eid,canonical_json(record),digest(record)))
     return record
 
 def apply(vault,source,plan_id,declared,*,approved=False):
@@ -389,6 +421,7 @@ def apply(vault,source,plan_id,declared,*,approved=False):
         try:
             with ledger.transaction(vault) as conn:
                 require(conn)
+                check_free(vault.root,sum(e["size"] for e,_ in entries))
                 for e,path in entries:
                     meta=metadata.get(e["ordinal"])
                     reused=publish_object(vault,conn,e,path,meta)
@@ -425,12 +458,14 @@ def bind(vault,item_id,value,*,approved=False):
     with ledger.transaction(vault) as conn:
         require(conn)
         row=conn.execute("SELECT i.*,r.state FROM handoff_items i JOIN handoff_runs r ON r.id=i.run_id WHERE i.id=?",(item_id,)).fetchone()
-        if not row or row["state"]!="preserved" or not row["audio_digest"]:
-            raise ValueError("unknown or non-audio handoff item")
+        if not row or row["state"]!="preserved":
+            raise ValueError("unknown handoff item")
         receipt=json.loads(row["receipt"])
-        if digest(receipt)!=row["checksum"] or receipt["entry"]["sha256"]!=row["audio_digest"]:
+        if digest(receipt)!=row["checksum"] or receipt["entry"]["sha256"]!=(row["audio_digest"] or row["evidence_digest"]):
             raise ValueError("invalid handoff receipt")
-        return bind_conn(vault,conn,item_id,receipt["entry"],receipt["resource_id"],value)
+        if row["audio_digest"]:
+            return bind_conn(vault,conn,item_id,receipt["entry"],receipt["resource_id"],value)
+        return bind_evidence_conn(vault,conn,item_id,receipt["entry"],value)
 
 def history(vault,run=None,offset=0):
     if type(offset) is not int or not 0<=offset<=10**7: raise ValueError("invalid offset")
@@ -448,7 +483,7 @@ def history(vault,run=None,offset=0):
         for r in conn.execute("SELECT i.receipt,b.binding FROM handoff_items i LEFT JOIN handoff_bindings b ON b.item_id=i.id WHERE i.run_id=? ORDER BY i.ordinal LIMIT 101 OFFSET ?",(run,offset)):
             items.append({"receipt":json.loads(r[0]),"binding":json.loads(r[1]) if r[1] else None})
         return {"run_id":run,"state":row["state"],"declaration":json.loads(row["declaration"]),
-                "items":items[:100],"more":len(items)>100}
+                "plan":json.loads(row["plan"]),"items":items[:100],"more":len(items)>100}
 
 def verify_receipts(conn):
     errors=[]
@@ -483,12 +518,25 @@ def verify_receipts(conn):
                 if claim.get("binding") is not None and not b: raise ValueError("missing initial binding")
                 if b:
                     value=json.loads(b["binding"])
+                    if not audio:
+                        link=conn.execute("SELECT * FROM evidence_links WHERE id=?",(b["evidence_id"],)).fetchone()
+                        if (e["kind"]!="evidence" or digest(value)!=b["checksum"] or value["item_id"]!=i["id"]
+                                or value["mode"]!="evidence" or value["evidence_id"]!=b["evidence_id"] or not link
+                                or link["digest"]!=e["sha256"] or any(link[k]!=value[k] for k in ("track_id","release_id","role","sensitive"))
+                                or link["acquired_at"]!=value["bound_at"]):
+                            raise ValueError("evidence binding projection")
+                        continue
                     imported=conn.execute("SELECT * FROM imports WHERE id=?",(b["import_id"],)).fetchone()
                     if (not audio or digest(value)!=b["checksum"] or value["item_id"]!=i["id"]
                             or value["import_id"]!=b["import_id"] or not imported
                             or imported["digest"]!=e["sha256"] or imported["track_id"]!=value["track_id"]
                             or imported["source_path"]!="handoff:"+i["id"]):
                         raise ValueError("binding projection")
+                    initial=claim.get("binding")
+                    if initial and (initial["mode"]!=value["mode"] or
+                            (initial["mode"]=="provider" and any(initial[k]!=value[k] for k in ("snapshot_id","song_id"))) or
+                            (initial["mode"]=="local" and initial["track_id"] is not None and initial["track_id"]!=value["track_id"])):
+                        raise ValueError("initial binding projection")
                     if value["mode"]=="provider":
                         check_binding(conn,{"mode":"provider","snapshot_id":value["snapshot_id"],"song_id":value["song_id"]},receipt["resource_id"])
                         link=conn.execute("SELECT track_id FROM provider_links WHERE provider='suno' AND song_id=?",(value["song_id"],)).fetchone()

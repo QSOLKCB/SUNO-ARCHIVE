@@ -48,3 +48,7 @@
 ## ARCHIVE-007C
 
 - Run trials only in disposable synthetic directories. Report actual metrics, failure counts, exact HEAD and isolation observations. Never equate socket mocking with OS network isolation. Offline recovery notes cannot authorize a provider retry. Retain all failed attempt evidence. No live provider operations; no automatic merge/tag.
+
+## ARCHIVE-010
+
+- Completed local files only. Strict source/receipt allowlists, no authentication or signed URLs. Separate permission, identity, byte validation and allocation. Preserve unresolved audio outside track/provider projections until explicit binding. Generic ZIP is not proof of official ZIP compatibility; reject unsafe structures and never recursively extract. Preserve every acquisition receipt independently of byte deduplication. Owner acceptance and independent review remain mandatory; do not merge/tag.

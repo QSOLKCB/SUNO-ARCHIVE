@@ -23,10 +23,11 @@ import time
 import traceback
 import uuid
 import wave
+import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
-from suno_archive import __version__, ledger, foundry, phoenix, observatory, preservation, console
+from suno_archive import __version__, ledger, foundry, phoenix, observatory, preservation, console, handoff
 from suno_archive.integrity import object_path, hash_file
 from suno_archive.vault import Vault, canonical_json
 
@@ -164,7 +165,7 @@ def seed_fixture(root,*,recordings=100,albums=5,editions=1,representations=1,see
         for digest in paths[:missing]: object_path(vault.root,digest).unlink()
     return vault,release_ids,sid
 
-def reference_album(root,seed=42):
+def reference_album(root,seed=42,*,use_handoff=False):
     root.mkdir();vault=Vault(root/"vault");vault.initialize()
     inputs=root/"inputs";inputs.mkdir()
     songs=[(ident(seed,"song0"),"Synthetic One"),(ident(seed,"song1"),"Synthetic Two")]
@@ -172,8 +173,22 @@ def reference_album(root,seed=42):
     tracks=[]
     for i,(song,title) in enumerate(songs):
         file=inputs/f"track{i}.wav";data=wav_bytes(seed+i);file.write_bytes(data)
-        plan=preservation.plan_one(vault,sid,song,"wav")
-        receipt=preservation.preserve_file(vault,plan,file,hashlib.sha256(data).hexdigest(),len(data),approved=True)
+        if use_handoff:
+            source=file;kind="official_browser";ordinal="0"
+            if i==1:
+                source=inputs/"synthetic-local.zip";kind="generic_zip";ordinal="1"
+                with zipfile.ZipFile(source,"w",compression=zipfile.ZIP_STORED) as archive:
+                    archive.writestr("member.wav",data)
+                    archive.writestr("member.txt",LYRICS)
+            plan=handoff.plan(vault,source)
+            result=handoff.apply(vault,source,plan["plan_id"],{"source":kind,"claims":{ordinal:{
+                "resource_id":song,"requested_format":"wav",
+                "binding":{"mode":"provider","snapshot_id":sid,"song_id":song}}}},approved=True)
+            item=result["items"][int(ordinal)]
+            receipt={**item["binding"],"sha256":item["receipt"]["entry"]["sha256"],"run_id":result["run_id"]}
+        else:
+            plan=preservation.plan_one(vault,sid,song,"wav")
+            receipt=preservation.preserve_file(vault,plan,file,hashlib.sha256(data).hexdigest(),len(data),approved=True)
         tracks.append(receipt)
         lyric=inputs/f"lyric{i}.txt";lyric.write_bytes(LYRICS)
         ledger.attach(vault,"track",receipt["track_id"],"lyrics",lyric,sensitive=False)
@@ -326,7 +341,8 @@ def inspect_console(vault,rid):
     return "HTTP_CONTRACT_PASS_BROWSER_NOT_RUN"
 
 def rehearsal(root,isolation=None):
-    vault,rid,sid,tracks=reference_album(root/"original")
+    vault,rid,sid,tracks=reference_album(root/"original",use_handoff=True)
+    handoff_before=[handoff.history(vault,t["run_id"]) for t in tracks]
     require(vault.verify()["ok"],"reference vault")
     original=frozenset(t["sha256"] for t in tracks)
     backup=root/"independent-backup";phoenix.create(vault,backup,approved=True)
@@ -337,6 +353,9 @@ def rehearsal(root,isolation=None):
     restored=Vault(root/"restored")
     phoenix.restore(backup,restored.root,approved=True)
     require(restored.verify()["ok"],"restored vault")
+    require([handoff.history(restored,t["run_id"]) for t in tracks]==handoff_before,"handoff provenance changed")
+    zip_receipt=handoff_before[1]["items"][0]["receipt"]["entry"]
+    require(hash_file(ledger.evidence_path(restored,zip_receipt["sha256"]))==(zip_receipt["sha256"],zip_receipt["size"]),"original ZIP changed")
     require(all(hash_file(object_path(restored.root,d))[0]==d for d in original),"restored media")
     result=foundry.export_package(restored,rid,root/"reconstructed",approved=True)
     require(reference["package_id"]==result["package_id"],"deterministic package identity")
@@ -346,6 +365,7 @@ def rehearsal(root,isolation=None):
     return {"disposition":"CREATOR_INDEPENDENCE_SYNTHETIC_PASS" if isolation else
             "SYNTHETIC_REHEARSAL_WITHOUT_OS_ISOLATION","original_deleted":True,
             "backup_verified":True,"restored_verified":True,"media_sha256_preserved":True,
+            "handoff_provenance_preserved":True,"generic_zip_preserved":True,
             "package_id":result["package_id"],"payload_manifests_equal":True,
             "console":inspected,"isolation":isolation,"owner_acceptance":False,"legal_clearance":False}
 

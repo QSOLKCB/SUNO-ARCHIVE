@@ -11,7 +11,7 @@
 | 0.7.0 | ARCHIVE-007A — The Phoenix Protocol | Portable backup, verification, comparison and restoration |
 | 0.8.0 | ARCHIVE-007B — The Studio Workbench | Daily-use local workflows and batch import |
 | 0.9.0 | ARCHIVE-007C — The Sovereignty Trials | Adversarial, endurance and offline recovery rehearsal |
-| 1.0.0 | Declaration of Independence | Independent exact-head review and actual owner acceptance |
+| 1.0.0 | ARCHIVE-010 — Declaration of Independence | Acquisition-independent local handoffs, generic ZIP, independent exact-head review and actual owner acceptance |
 
 CREATOR-INDEPENDENCE-001: restore a separate backup with network and credentials unavailable, verify all checksums and reconstruct a distribution-ready release subject to rights and distributor requirements. Not yet achieved.
 
@@ -30,3 +30,5 @@ ARCHIVE-007A candidate: schema 5 vault identity, SQLite backup and verified no-c
 ARCHIVE-007B candidate: schema 6 batch journal, explicit local edits, constrained import and backup roots, safe lyrics, local queue and release construction. Browser acceptance pending.
 
 ARCHIVE-007C candidate: schema 7 recovery notes, deterministic synthetic generator, scaling and mixed-operation trials, fault regressions and recovery rehearsal. No v1.0.0 until independent exact-head audit, isolation evidence and actual owner acceptance.
+
+ARCHIVE-010 candidate: schema 8 handoff receipts and explicit reconciliation, generic local ZIP and native media validation. Official ZIP DOCUMENTED_BUT_NOT_REPRODUCED; owner acceptance remains pending. No provider operations authorized.

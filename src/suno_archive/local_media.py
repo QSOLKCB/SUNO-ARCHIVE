@@ -51,6 +51,12 @@ def run_tool(tool,args,fd,timeout):
         if len(data)>MAX_OUTPUT: raise ValueError("media tool output limit")
         return data
 
+def tool_version(tool,fd):
+    line=run_tool(tool,["-version"],fd,10).splitlines()[0].decode("ascii",errors="replace")
+    match=re.match(r"^"+tool+r" version ([0-9A-Za-z.+_~-]{1,120})(?: |$)",line)
+    if not match: raise ValueError("unrecognized media tool version")
+    return match[1]
+
 def validate_local(path,format_,size):
     if format_ not in FORMATS or type(size) is not int or not 0<size<=MAX_MEDIA:
         raise ValueError("unsupported media format or size")
@@ -97,6 +103,7 @@ def validate_local(path,format_,size):
             if video: args+=["-map","0:v:"+str([s for s in streams if s["codec_type"]=="video"].index(video[0]))]
             args+=["-threads","1","-filter_threads","1","-abort_on","empty_output+empty_output_stream","-f","null","-"]
             run_tool("ffmpeg",args,fd,600)
+            versions={tool:tool_version(tool,fd) for tool in ("ffprobe","ffmpeg")}
         except (KeyError,TypeError,ValueError,OverflowError):
             raise ValueError("media structure, probe or complete decode failed") from None
     duration=None
@@ -106,4 +113,4 @@ def validate_local(path,format_,size):
     except (ValueError,TypeError,OverflowError): pass
     safe.sort(key=lambda s:s["codec_type"]!="audio")
     return {"format":{"format_name":format_,"demuxer":demux,"duration":duration},
-            "streams":safe,"validation":"bounded_full_decode_v1"}
+            "streams":safe,"validation":"bounded_full_decode_v1","tool_versions":versions}

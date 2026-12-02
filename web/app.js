@@ -142,6 +142,12 @@ async function workbench(){
   const snapshot=field(h,"Inventory snapshot SHA-256");
   const song=field(h,"Canonical song UUID");
   button("Confirm identity binding",h,async()=>{if(confirm("Bind this validated artifact to the explicitly selected identity? No provider lookup or rights inference."))json(await post("/api/handoff-bind",{item:id.value,binding:mode.value==="provider"?{mode:"provider",snapshot_id:snapshot.value,song_id:song.value}:{mode:"local",track_id:target.value||null}}),h);});
+  const sidecar=field(h,"Unbound sidecar receipt ID");
+  const subjectKind=choice(h,"Attach sidecar to",["track","release"]);
+  const subjectId=field(h,"Subject UUID");
+  const role=choice(h,"Evidence role",["lyrics","artwork","rights_document","distribution_receipt","release_metadata","historical_document"]);
+  const sensitive=choice(h,"Evidence privacy",["private","non-sensitive"]);
+  button("Confirm sidecar attachment",h,async()=>{if(confirm("Attach these exact archived evidence bytes to the selected subject?"))json(await post("/api/handoff-bind",{item:sidecar.value,binding:{mode:"evidence",subject_kind:subjectKind.value,subject_id:subjectId.value,role:role.value,sensitive:sensitive.value==="private"}}),h);});
  }
  el("p","Failed or in-flight runs: inspect history, run vault verification and preserve any reported orphan/staging evidence before manual recovery. Never retry provider acquisition.",h);
  const a=el("article",null,main);el("h3","Legacy batch import (probe-only audio)",a);

@@ -1,6 +1,7 @@
 """Strict bounded classic-ZIP reader; names are metadata, never extraction paths."""
 import hashlib
 import re
+import shutil
 import stat
 import struct
 import time
@@ -128,6 +129,8 @@ def inspect_zip(path,size,stage):
                 start,end=local_extent(stream,info,offset)
                 extents.append((info.header_offset,end))
                 if not is_dir: members.append((i,info,start))
+            if shutil.disk_usage(stage).free<expanded+16*1024**2:
+                raise OSError("insufficient ZIP staging space")
             for key in keys:
                 parts=key.split("/")
                 if any(keys.get("/".join(parts[:j])) is False for j in range(1,len(parts))):

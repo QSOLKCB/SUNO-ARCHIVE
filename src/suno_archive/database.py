@@ -192,8 +192,10 @@ CREATE INDEX handoff_audio ON handoff_items(audio_digest);
 CREATE INDEX handoff_evidence ON handoff_items(evidence_digest);
 CREATE TABLE handoff_bindings (
  item_id TEXT PRIMARY KEY REFERENCES handoff_items(id),
- import_id TEXT NOT NULL UNIQUE REFERENCES imports(id),
- binding TEXT NOT NULL, checksum TEXT NOT NULL
+ import_id TEXT UNIQUE REFERENCES imports(id),
+ evidence_id TEXT UNIQUE REFERENCES evidence_links(id),
+ binding TEXT NOT NULL, checksum TEXT NOT NULL,
+ CHECK((import_id IS NULL)!=(evidence_id IS NULL))
 );
 PRAGMA user_version=8;
 """

@@ -2,7 +2,7 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.9.0 candidate — ARCHIVE-007C: The Sovereignty Trials
+## v1.0.0 release candidate — ARCHIVE-010: Declaration of Independence
 
 ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
@@ -59,7 +59,7 @@ Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
 ### Catalogue observatory
 
-Back up an existing vault before the explicit, additive migration (new vaults start at schema 7):
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 8):
 
 ```sh
 uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
@@ -99,4 +99,8 @@ Migrate to schema 6 after backup. `batch-plan DIRECTORY`, `batch-apply DIRECTORY
 
 ### Sovereignty Trials
 
-Schema 7 adds append-only offline recovery annotations. `recovery-report` and `abandon-local ATTEMPT --reason TEXT --owner-confirmed-stopped` never authorize a retry. Run `uv run --locked --offline python scripts/sovereignty_trials.py` for disposable synthetic trials; see [Trials and release gates](docs/TRIALS.md). v1.0.0 remains reserved for independent review and actual owner acceptance.
+Schema 7 adds append-only offline recovery annotations. `recovery-report` and `abandon-local ATTEMPT --reason TEXT --owner-confirmed-stopped` never authorize a retry. Run `uv run --locked --offline python scripts/sovereignty_trials.py` for disposable synthetic trials; see [Trials and release gates](docs/TRIALS.md). v1.0.0 release remains reserved for independent review and actual owner acceptance.
+
+### Acquisition-independent handoff
+
+Back up then migrate to schema 8. Use `handoff-plan SOURCE`, `handoff-apply SOURCE PLAN_SHA DECLARATION.json --owner-authorized`, `handoff-list` and `handoff-bind ITEM BINDING.json --owner-authorized`. Native MP3/WAV/M4A/MP4 and bounded generic ZIP input; authorized unresolved bytes stay private until explicit reconciliation. See [handoff guide](docs/HANDOFF.md) and [release candidate checklist](docs/RELEASE-CANDIDATE.md). Official ZIP interoperability: DOCUMENTED_BUT_NOT_REPRODUCED. Owner acceptance and independent review pending; no live acquisition, unattended website extraction or standalone OAuth.
