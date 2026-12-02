@@ -13,6 +13,7 @@ from .vault import canonical_json, now
 
 MAX_ITEMS=500
 MAX_AUDIO=512*1024*1024
+MAX_BATCH_BYTES=2*1024*1024*1024
 AUDIO={".wav",".mp3",".flac",".ogg",".opus",".m4a",".mp4",".aiff",".aac",".webm"}
 ART={".png",".jpg",".jpeg"}
 DOC={".pdf",".json",".md",".csv"}
@@ -45,10 +46,25 @@ def require(conn):
     if conn.execute("PRAGMA user_version").fetchone()[0]<6:
         raise ValueError("run migrate before using workbench")
 
+def bounded_hash(path,size):
+    h=hashlib.sha256()
+    total=0
+    with open_regular(path) as stream:
+        while total<size:
+            chunk=stream.read(min(1024*1024,size-total))
+            if not chunk:
+                raise ValueError("source shortened during planning")
+            total+=len(chunk)
+            h.update(chunk)
+        if stream.read(1):
+            raise ValueError("source grew during planning")
+    return h.hexdigest(),total
+
 def plan_conn(conn,vault,root):
     require(conn)
     root=root_for(vault,root)
     entries=[]
+    total_bytes=0
     for path in root.iterdir():
         if len(entries)>=MAX_ITEMS:
             raise ValueError("import directory entry limit")
@@ -66,7 +82,10 @@ def plan_conn(conn,vault,root):
         size=path.stat().st_size
         if not 0<size<=(MAX_AUDIO if kind=="audio" else ledger.MAX_EVIDENCE):
             entries.append({"name":name,"kind":"size_rejected"}); continue
-        sha,length=hash_file(path)
+        total_bytes+=size
+        if total_bytes>MAX_BATCH_BYTES:
+            raise ValueError("batch byte limit exceeded; split the directory")
+        sha,length=bounded_hash(path,size)
         if length!=size:
             raise ValueError("source changed during planning")
         table="objects" if kind=="audio" else "evidence_objects"

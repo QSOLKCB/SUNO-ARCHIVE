@@ -169,8 +169,12 @@ def track(vault,tid):
         for a in history[:100]: a["value"]=json.loads(a["value"])
         evidence=[dict(r) for r in conn.execute(
             "SELECT id,role,digest,sensitive FROM evidence_links WHERE track_id=? ORDER BY id LIMIT 101",(tid,))]
-        dossier=ledger.dossier_conn(conn,"track",tid)
-        row["title"]=ledger.effective_text(dossier,"title",row["title"])
+        titles=[dict(r) for r in conn.execute(
+            "SELECT a.id,a.field,a.classification,a.value,a.supersedes FROM assertions a "
+            "WHERE a.track_id=? AND a.field='title' AND NOT EXISTS("
+            "SELECT 1 FROM assertions b WHERE b.supersedes=a.id) ORDER BY a.id LIMIT 2",(tid,))]
+        for a in titles: a["value"]=json.loads(a["value"])
+        row["title"]=ledger.effective_text({"assertions":titles},"title",row["title"])
         imports=[dict(r) for r in conn.execute("SELECT id,digest FROM imports WHERE track_id=? ORDER BY id LIMIT 100",(tid,))]
         return {"track":row,"media":media[:100],"imports":imports,"assertions":history[:100],"evidence":evidence[:100],
                 "truncated":any(len(x)>100 for x in (media,history,evidence)),
@@ -270,8 +274,10 @@ class Handler(BaseHTTPRequestHandler):
             data=(WEB/name).read_bytes()
             self.headers_for(200,mime,len(data)); self.wfile.write(data); return
         if path.startswith("/media/"):
+            if path.count("/")!=2: raise ValueError("invalid media route")
             self.media(path.split("/")[-1]); return
         if path.startswith("/artwork/"):
+            if path.count("/")!=2: raise ValueError("invalid artwork route")
             self.artwork(path.split("/")[-1]); return
         if path=="/api/session":
             result={"read_only":not self.server.mutations,"csrf":self.server.csrf,
@@ -340,7 +346,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404,{"error":"artwork unavailable"}); return
             path=ledger.evidence_path(vault,r["digest"]); fmt=foundry.artwork_type(path)
             with open_regular(path) as stream: data=stream.read(r["size"]+1)
-            if len(data)!=r["size"]: raise ValueError("artwork changed")
+            import hashlib
+            if len(data)!=r["size"] or hashlib.sha256(data).hexdigest()!=r["digest"]:
+                raise ValueError("artwork changed")
             self.headers_for(200,"image/png" if fmt=="png" else "image/jpeg",len(data))
             self.wfile.write(data)
     def do_POST(self):

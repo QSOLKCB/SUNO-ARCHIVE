@@ -2,7 +2,7 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.8.0 candidate — ARCHIVE-007B: The Studio Workbench
+## v0.9.0 candidate — ARCHIVE-007C: The Sovereignty Trials
 
 ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
@@ -59,7 +59,7 @@ Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
 ### Catalogue observatory
 
-Back up an existing vault before the explicit, additive migration (new vaults start at schema 6):
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 7):
 
 ```sh
 uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
@@ -96,3 +96,7 @@ Migrate to schema 5 after making an independent quiescent copy of older vaults. 
 ### Studio Workbench
 
 Migrate to schema 6 after backup. `batch-plan DIRECTORY`, `batch-apply DIRECTORY PLAN_SHA DECISIONS.json --owner-authorized`, and `batch-history` provide durable local import results. Enable console edits with `--enable-edits`, restrict import to `--import-root`, and backup creation to `--backup-root`. See [Workbench guide](docs/WORKBENCH.md). No live acquisition.
+
+### Sovereignty Trials
+
+Schema 7 adds append-only offline recovery annotations. `recovery-report` and `abandon-local ATTEMPT --reason TEXT --owner-confirmed-stopped` never authorize a retry. Run `uv run --locked --offline python scripts/sovereignty_trials.py` for disposable synthetic trials; see [Trials and release gates](docs/TRIALS.md). v1.0.0 remains reserved for independent review and actual owner acceptance.

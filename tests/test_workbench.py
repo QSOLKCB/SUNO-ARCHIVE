@@ -66,13 +66,13 @@ class WorkbenchTests(unittest.TestCase):
 
     def test_migrate_v5_and_restore_old_backup(self):
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE batch_items; DROP TABLE batch_runs; PRAGMA user_version=5;")
+            conn.executescript("DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; PRAGMA user_version=5;")
         backup=self.root/"v5-backup"
         p.create(self.vault,backup,approved=True)
         self.assertTrue(p.verify_backup(backup)["ok"])
         restored=Vault(self.root/"restore")
         p.restore(backup,restored.root,approved=True)
-        self.assertEqual(o.migrate(restored)["schema_version"],6)
+        self.assertEqual(o.migrate(restored)["schema_version"],7)
         self.assertTrue(restored.verify()["ok"])
 
     def test_batch_failed_item_preserves_outcome(self):

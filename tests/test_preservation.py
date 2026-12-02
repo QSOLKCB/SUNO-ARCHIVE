@@ -180,14 +180,14 @@ class PreservationTests(unittest.TestCase):
 
     def test_migrate_v2_preserves_inventory(self):
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links; DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks; DROP TABLE releases; "
+            conn.executescript("DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links; DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks; DROP TABLE releases; "
                                "DROP TABLE acquisition_receipts; DROP TABLE acquisition_events; "
                                "DROP TABLE acquisition_attempts; PRAGMA user_version=2;")
         self.assertEqual(o.snapshots(self.vault)[0]["snapshot_id"], self.snapshot)
         with self.assertRaisesRegex(ValueError, "migrate"):
             self.plan()
-        self.assertEqual(o.migrate(self.vault), {"schema_version": 6, "migrated": True})
-        self.assertEqual(o.migrate(self.vault), {"schema_version": 6, "migrated": False})
+        self.assertEqual(o.migrate(self.vault), {"schema_version": 7, "migrated": True})
+        self.assertEqual(o.migrate(self.vault), {"schema_version": 7, "migrated": False})
         self.assertEqual(o.snapshots(self.vault)[0]["snapshot_id"], self.snapshot)
         self.assertTrue(self.vault.verify()["ok"])
 
@@ -225,8 +225,8 @@ class PreservationTests(unittest.TestCase):
             self.assert_event_lookup_indexed(conn)
             history = list(conn.execute("SELECT * FROM acquisition_events ORDER BY seq"))
             conn.execute("DROP INDEX acquisition_events_attempt_seq")
-        self.assertEqual(o.migrate(self.vault), {"schema_version": 6, "migrated": False})
-        self.assertEqual(o.migrate(self.vault), {"schema_version": 6, "migrated": False})
+        self.assertEqual(o.migrate(self.vault), {"schema_version": 7, "migrated": False})
+        self.assertEqual(o.migrate(self.vault), {"schema_version": 7, "migrated": False})
         with closing(self.vault._connect()) as conn:
             self.assert_event_lookup_indexed(conn)
             self.assertEqual(list(conn.execute("SELECT * FROM acquisition_events ORDER BY seq")), history)
@@ -234,7 +234,7 @@ class PreservationTests(unittest.TestCase):
 
     def test_event_history_index_after_v2_migration(self):
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links; DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks; DROP TABLE releases; "
+            conn.executescript("DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links; DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks; DROP TABLE releases; "
                                "DROP TABLE acquisition_receipts; DROP TABLE acquisition_events; "
                                "DROP TABLE acquisition_attempts; PRAGMA user_version=2;")
         o.migrate(self.vault)

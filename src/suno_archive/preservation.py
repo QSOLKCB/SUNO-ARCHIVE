@@ -32,7 +32,7 @@ def digest_json(value):
     return hashlib.sha256(canonical_json(value).encode("ascii")).hexdigest()
 
 def require_v3(conn):
-    if conn.execute("PRAGMA user_version").fetchone()[0] not in (3, 4, 5, 6):
+    if conn.execute("PRAGMA user_version").fetchone()[0] not in (3, 4, 5, 6, 7):
         raise ValueError("run migrate before using preservation")
 
 def valid_format(format_):
@@ -206,6 +206,9 @@ def publish(vault, attempt, source, expected_digest, expected_size):
         try:
             require_v3(conn)
             row = get_attempt(conn, attempt)
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= 7 and conn.execute(
+                    "SELECT 1 FROM recovery_notes WHERE attempt_id=?", (attempt,)).fetchone():
+                raise ValueError("attempt explicitly abandoned")
             if row["state"] not in ("local_in_flight", "transfer_in_flight"):
                 raise ValueError("attempt is not eligible for publication")
             _, items = verify_snapshot(conn, row["snapshot_id"])
