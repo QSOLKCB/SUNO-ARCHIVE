@@ -9,12 +9,14 @@ import secrets
 import sqlite3
 from urllib.parse import urlsplit, parse_qs
 
-from . import ledger, foundry, preservation, observatory
+from . import ledger, foundry, preservation, observatory, phoenix, workbench
 from .integrity import DIGEST, directory, regular, open_regular, object_path, hash_file
 from .vault import canonical_json
 
 PAGE=50
 MAX_BODY=16384
+# A decision can include a 255-character filename (up to 12 JSON escape bytes per character).
+MAX_BATCH_BODY = 1024 + workbench.MAX_ITEMS * 4096
 MAX_RANGE=8*1024*1024
 WEB=Path(__file__).resolve().parents[2]/"web"
 STATIC={"/":("index.html","text/html; charset=utf-8"),
@@ -85,6 +87,34 @@ def dashboard(vault):
         result["live_acquisition"]="LIVE_ACQUISITION_UNQUALIFIED"
         return result
 
+# Resolve each field before searching, sorting or paginating. A competing assertion
+# still counts even when its classification or value cannot supply display text.
+LISTING_METADATA = """
+WITH corrections AS (
+    SELECT track_id, release_id, field, assertion_text(classification, value) AS text_value
+    FROM assertions
+    WHERE field IN ('title', 'artist', 'release_version')
+      AND id NOT IN (SELECT supersedes FROM assertions WHERE supersedes IS NOT NULL)
+    GROUP BY track_id, release_id, field
+    HAVING count(*) = 1
+), listed_tracks AS (
+    SELECT t.id, coalesce(c.text_value, t.title) AS title, t.created_at
+    FROM tracks t LEFT JOIN corrections c ON c.track_id = t.id AND c.field = 'title'
+), listed_releases AS (
+    SELECT r.id, coalesce(t.text_value, r.title) AS title, coalesce(a.text_value, r.artist) AS artist,
+           coalesce(e.text_value, r.edition) AS edition, r.kind, r.parent_id
+    FROM releases r
+    LEFT JOIN corrections t ON t.release_id = r.id AND t.field = 'title'
+    LEFT JOIN corrections a ON a.release_id = r.id AND a.field = 'artist'
+    LEFT JOIN corrections e ON e.release_id = r.id AND e.field = 'release_version'
+)
+"""
+
+def listing_rows(conn, sql, args):
+    conn.create_function("assertion_text", 2,
+                         lambda classification, value: ledger.assertion_text(classification, json.loads(value)))
+    return [dict(row) for row in conn.execute(LISTING_METADATA + sql, args)]
+
 def catalogue(vault,q):
     page=bounded_int(q.get("page","1"),1,100000)
     clauses=[]; args=[]
@@ -92,11 +122,11 @@ def catalogue(vault,q):
         clauses.append("instr(lower(t.title),lower(?))>0"); args.append(q["search"])
     if q.get("artist"):
         clauses.append("EXISTS(SELECT 1 FROM imports i JOIN release_tracks rt ON rt.import_id=i.id "
-                       "JOIN releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.artist),lower(?))>0)")
+                       "JOIN listed_releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.artist),lower(?))>0)")
         args.append(q["artist"])
     if q.get("album"):
         clauses.append("EXISTS(SELECT 1 FROM imports i JOIN release_tracks rt ON rt.import_id=i.id "
-                       "JOIN releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.title),lower(?))>0)")
+                       "JOIN listed_releases r ON r.id=rt.release_id WHERE i.track_id=t.id AND instr(lower(r.title),lower(?))>0)")
         args.append(q["album"])
     if q.get("format"):
         clauses.append("EXISTS(SELECT 1 FROM imports i JOIN objects o ON o.digest=i.digest "
@@ -115,12 +145,12 @@ def catalogue(vault,q):
         clauses.append("(NOT EXISTS(SELECT 1 FROM imports i WHERE i.track_id=t.id) OR EXISTS("
                        "SELECT 1 FROM imports i JOIN objects o ON o.digest=i.digest WHERE i.track_id=t.id "
                        "AND local_present(o.digest,o.size)=0))")
-    sql="SELECT t.id,t.title,t.created_at FROM tracks t"
+    sql="SELECT t.id,t.title,t.created_at FROM listed_tracks t"
     if clauses: sql+=" WHERE "+" AND ".join(clauses)
     with ledger.transaction(vault,write=False) as conn:
         conn.create_function("local_present",2,lambda digest,size:present(vault,digest,size))
-        rows=[dict(r) for r in conn.execute(sql+" ORDER BY t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?",
-                                          (*args,PAGE+1,(page-1)*PAGE))]
+        rows=listing_rows(conn, sql+" ORDER BY t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?",
+                          (*args,PAGE+1,(page-1)*PAGE))
         return {"page":page,"more":len(rows)>PAGE,"tracks":rows[:PAGE]}
 
 def track(vault,tid):
@@ -129,7 +159,7 @@ def track(vault,tid):
         ledger.subject(conn,"track",tid)
         row=dict(conn.execute("SELECT * FROM tracks WHERE id=?",(tid,)).fetchone())
         media=[dict(r) for r in conn.execute(
-            "SELECT DISTINCT o.digest,o.size,json_extract(o.metadata,'$.format.format_name') AS format "
+            "SELECT DISTINCT o.digest,o.size,json_extract(o.metadata,'$.format.format_name') AS format,json_extract(o.metadata,'$.streams[0].codec_name') AS codec,json_extract(o.metadata,'$.format.duration') AS duration "
             "FROM imports i JOIN objects o ON o.digest=i.digest WHERE i.track_id=? ORDER BY o.digest LIMIT 101",(tid,))]
         for m in media[:100]:
             m["status"]="present_length_matches" if present(vault,m["digest"],m["size"]) else "missing_or_unsafe"
@@ -139,19 +169,22 @@ def track(vault,tid):
         for a in history[:100]: a["value"]=json.loads(a["value"])
         evidence=[dict(r) for r in conn.execute(
             "SELECT id,role,digest,sensitive FROM evidence_links WHERE track_id=? ORDER BY id LIMIT 101",(tid,))]
-        return {"track":row,"media":media[:100],"assertions":history[:100],"evidence":evidence[:100],
+        dossier=ledger.dossier_conn(conn,"track",tid)
+        row["title"]=ledger.effective_text(dossier,"title",row["title"])
+        imports=[dict(r) for r in conn.execute("SELECT id,digest FROM imports WHERE track_id=? ORDER BY id LIMIT 100",(tid,))]
+        return {"track":row,"media":media[:100],"imports":imports,"assertions":history[:100],"evidence":evidence[:100],
                 "truncated":any(len(x)>100 for x in (media,history,evidence)),
                 "integrity_basis":"presence_and_length_only; run verify for hashes"}
 
 def releases(vault,q):
     page=bounded_int(q.get("page","1"),1,100000)
     with ledger.transaction(vault,write=False) as conn:
-        rows=[dict(r) for r in conn.execute("SELECT id,title,edition,artist,kind,parent_id FROM releases "
-              "ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?",(PAGE+1,(page-1)*PAGE))]
+        rows=listing_rows(conn, "SELECT id,title,edition,artist,kind,parent_id FROM listed_releases "
+                          "ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?", (PAGE+1,(page-1)*PAGE))
         return {"page":page,"more":len(rows)>PAGE,"releases":rows[:PAGE]}
 
 class Console(HTTPServer):
-    def __init__(self,vault,port=8765,*,export_root=None):
+    def __init__(self,vault,port=8765,*,export_root=None,enable_edits=False,import_root=None,backup_root=None):
         if type(port) is not int or not 0<=port<=65535:
             raise ValueError("invalid port")
         self.vault=vault
@@ -163,6 +196,14 @@ class Console(HTTPServer):
             # Validate the configured root using the same publication boundary.
             foundry.safe_destination(vault,root/("probe-"+secrets.token_hex(16)))
             self.export_root=root.resolve()
+        self.enable_edits=enable_edits is True
+        self.import_root=workbench.root_for(vault,import_root) if import_root is not None else None
+        self.backup_root=None
+        if backup_root is not None:
+            self.backup_root=phoenix.root_path(backup_root)
+            foundry.safe_destination(vault,self.backup_root/("probe-"+secrets.token_hex(16)))
+        self.mutations=any((self.export_root,self.enable_edits,self.import_root,self.backup_root))
+        self.requests=set()
         self.csrf=secrets.token_urlsafe(32)
         with ledger.transaction(vault,write=False):
             pass
@@ -205,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(403,{"error":"invalid origin"}); return False
         if self.headers.get("Sec-Fetch-Site") in ("cross-site","same-site"):
             self.reply(403,{"error":"cross-origin request"}); return False
-        if mutation and (self.server.export_root is None or
+        if mutation and (not self.server.mutations or
                          self.headers.get_all("X-CSRF-Token")!=[self.server.csrf]):
             self.reply(403,{"error":"read-only or invalid CSRF"}); return False
         return True
@@ -233,7 +274,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/artwork/"):
             self.artwork(path.split("/")[-1]); return
         if path=="/api/session":
-            result={"read_only":self.server.export_root is None,"csrf":self.server.csrf,
+            result={"read_only":not self.server.mutations,"csrf":self.server.csrf,
+                    "can_export":self.server.export_root is not None,"can_edit":self.server.enable_edits,
+                    "can_import":self.server.import_root is not None,"can_backup":self.server.backup_root is not None,
                     "live_acquisition":"LIVE_ACQUISITION_UNQUALIFIED"}
         elif path=="/api/dashboard": result=dashboard(vault)
         elif path=="/api/catalogue": result=catalogue(vault,q)
@@ -245,6 +288,19 @@ class Handler(BaseHTTPRequestHandler):
         elif path=="/api/reconcile": result=observatory.reconcile(vault,q["snapshot"])
         elif path=="/api/plan": result=preservation.plan(vault,q["snapshot"],q.get("format","wav"))
         elif path=="/api/receipts": result=preservation.receipts(vault)
+        elif path=="/api/lyrics": result=workbench.lyrics(vault,q["id"])
+        elif path=="/api/batch-plan" and self.server.import_root:
+            result=workbench.plan(vault,self.server.import_root)
+        elif path=="/api/batch-history": result=workbench.history(vault,q.get("batch"))
+        elif path=="/api/backups" and self.server.backup_root:
+            result=workbench.backups(self.server.backup_root)
+        elif path=="/api/backup-verify" and self.server.backup_root:
+            result=phoenix.verify_backup(workbench.backup_path(self.server.backup_root,q["name"]))
+        elif path=="/api/backup-compare" and self.server.backup_root:
+            result=phoenix.compare(workbench.backup_path(self.server.backup_root,q["before"]),
+                                   workbench.backup_path(self.server.backup_root,q["after"]))
+        elif path=="/api/dossier":
+            result=ledger.dossier(vault,q["kind"],identity(q["id"]))
         else: self.reply(404,{"error":"not found"}); return
         self.reply(200,result)
     def media(self,digest):
@@ -291,28 +347,52 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed(mutation=True): return
         try:
             path,q=self.parse_target()
-            if path!="/api/export" or q: self.reply(404,{"error":"not found"}); return
+            enabled={"/api/export":self.server.export_root,"/api/edit":self.server.enable_edits,
+                     "/api/batch-apply":self.server.import_root,"/api/backup-create":self.server.backup_root}
+            if path not in enabled or q: self.reply(404,{"error":"not found"}); return
+            if not enabled[path]: self.reply(403,{"error":"operation disabled"}); return
             if (self.headers.get_all("Content-Type")!=["application/json"] or
                     self.headers.get_all("Transfer-Encoding") is not None or
                     len(self.headers.get_all("Content-Length") or [])!=1):
                 raise ValueError("invalid body framing")
-            length=bounded_int(self.headers["Content-Length"],1,MAX_BODY)
+            limit = MAX_BATCH_BODY if path == "/api/batch-apply" else MAX_BODY
+            length=bounded_int(self.headers["Content-Length"],1,limit)
             raw=self.rfile.read(length)
             if len(raw)!=length: raise ValueError("short body")
             value=json.loads(raw,object_pairs_hook=observatory.unique_keys,parse_constant=observatory.reject_constant)
-            if not isinstance(value,dict) or set(value)!={"release","mode","approved"} or value["approved"] is not True:
-                raise ValueError("explicit export approval required")
-            rid=identity(value["release"])
-            dest=self.server.export_root/("release-"+rid+"-"+secrets.token_hex(8))
-            result=foundry.export_package(self.server.vault,rid,dest,mode=value["mode"],approved=True)
+            if not isinstance(value,dict) or value.get("approved") is not True:
+                raise ValueError("explicit owner approval required")
+            request_id=value.pop("request_id",None)
+            if request_id is None and path=="/api/export":
+                # Compatibility with the previous export API; exact replays are blocked.
+                request_id=workbench.digest(value)
+            elif not isinstance(request_id,str) or not re.fullmatch("[0-9a-f]{32}",request_id):
+                raise ValueError("invalid request identity")
+            if request_id in self.server.requests or len(self.server.requests)>=2048:
+                raise ValueError("duplicate request or session limit; restart console")
+            self.server.requests.add(request_id)
+            vault=self.server.vault
+            if path=="/api/export" and set(value)=={"release","mode","approved"}:
+                rid=identity(value["release"])
+                dest=self.server.export_root/("release-"+rid+"-"+secrets.token_hex(8))
+                result=foundry.export_package(vault,rid,dest,mode=value["mode"],approved=True)
+            elif path=="/api/edit" and set(value)=={"operation","args","approved"}:
+                result=workbench.edit(vault,value)
+            elif path=="/api/batch-apply" and set(value)=={"plan_id","decisions","approved"}:
+                result=workbench.apply(vault,self.server.import_root,value["plan_id"],value["decisions"],approved=True)
+            elif path=="/api/backup-create" and set(value)=={"approved"}:
+                dest=self.server.backup_root/("backup-"+secrets.token_hex(16))
+                result=phoenix.create(vault,dest,approved=True)
+            else:
+                raise ValueError("invalid operation payload")
             self.reply(201,result)
         except (ValueError,KeyError,TypeError,OSError,sqlite3.Error,RecursionError):
             self.reply(400,{"error":"export rejected or blocked"})
     def do_OPTIONS(self):
         self.reply(405,{"error":"not supported"})
 
-def serve(vault,port=8765,export_root=None):
-    with Console(vault,port,export_root=export_root) as server:
+def serve(vault,port=8765,export_root=None,**options):
+    with Console(vault,port,export_root=export_root,**options) as server:
         print("Creator's Console: "+server.origin,flush=True)
         try: server.serve_forever()
         except KeyboardInterrupt: pass

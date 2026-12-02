@@ -40,3 +40,7 @@
 ## ARCHIVE-007A
 
 - Backups preserve the complete private catalogue and referenced objects under a coherent SQLite reservation. Do not include orphan/staging data, silently repair, overwrite, or restore into the source. Refuse incomplete traversal. Verification is consistency, not signed authenticity. Never commit backups or real vault data.
+
+## ARCHIVE-007B
+
+- Dry run before batch writes; explicit selected-item decisions and expected hashes. Preserve per-item in-flight and terminal outcomes; no automatic retry. Edit through ledger assertions, not replacement rows. Strict configured roots, read-only by default, CSRF and explicit confirmation.

@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory, preservation, ledger, foundry, console, phoenix
+from . import observatory, preservation, ledger, foundry, console, phoenix, workbench
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -20,7 +20,7 @@ def main(argv=None):
     imp.add_argument("--title", help="title for new track")
     commands.add_parser("list")
     commands.add_parser("verify")
-    commands.add_parser("migrate", help="upgrade an existing vault to schema v5")
+    commands.add_parser("migrate", help="upgrade an existing vault to schema v6")
     inv = commands.add_parser("inventory-import", help="import a normalized read-only MCP inventory")
     inv.add_argument("source")
     commands.add_parser("inventory-list", help="list preserved inventory snapshots")
@@ -48,14 +48,19 @@ def main(argv=None):
     ledger.add_commands(commands)
     foundry.add_commands(commands)
     phoenix.add_commands(commands)
+    workbench.add_commands(commands)
     web = commands.add_parser("serve", help="loopback-only local Creator's Console")
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--export-root", help="explicitly enable package exports to this existing private directory")
+    web.add_argument("--enable-edits",action="store_true")
+    web.add_argument("--import-root")
+    web.add_argument("--backup-root")
     args = parser.parse_args(argv)
     try:
         vault = Vault(args.vault)
         if args.command == "serve":
-            console.serve(vault, args.port, args.export_root)
+            console.serve(vault, args.port, args.export_root, enable_edits=args.enable_edits,
+                          import_root=args.import_root, backup_root=args.backup_root)
             return 0
         if args.command == "init":
             vault.initialize()
@@ -88,6 +93,8 @@ def main(argv=None):
                                                 args.size, approved=args.owner_authorized)
         elif args.command == "receipts":
             result = preservation.receipts(vault)
+        elif args.command in workbench.COMMANDS:
+            result = workbench.dispatch(vault, args)
         elif args.command in phoenix.COMMANDS:
             result = phoenix.dispatch(vault, args)
         elif args.command in foundry.COMMANDS:

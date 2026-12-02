@@ -26,3 +26,5 @@ ARCHIVE-005 candidate: deterministic original-media export, preflight, separate 
 ARCHIVE-006 candidate: local loopback dashboard, catalogue and release browsing, audio/artwork, verification and confirmed export. HTTP contract tests; browser acceptance pending. ARCHIVE-007 remains unqualified.
 
 ARCHIVE-007A candidate: schema 5 vault identity, SQLite backup and verified no-clobber restoration. Owner acceptance and isolation qualification remain pending.
+
+ARCHIVE-007B candidate: schema 6 batch journal, explicit local edits, constrained import and backup roots, safe lyrics, local queue and release construction. Browser acceptance pending.

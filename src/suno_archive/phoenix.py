@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 
 from . import __version__, ledger, foundry
-from .database import SCHEMA_VERSION, SCHEMA
+from .database import SCHEMA_VERSION, SCHEMA, SCHEMA_V5
 from .integrity import DIGEST, directory, regular, hash_file, open_regular, fsync_dir
 from .vault import Vault, canonical_json, now
 from .observatory import unique_keys, reject_constant
@@ -76,11 +76,11 @@ def connect_read(path):
 
 def schema_check(conn):
     version=conn.execute("PRAGMA user_version").fetchone()[0]
-    if version!=SCHEMA_VERSION:
+    if version not in (5,SCHEMA_VERSION):
         fail("unsupported backup schema; migrate source before backup")
     # Disallow unexpected schema objects before using catalogue queries.
     with closing(sqlite3.connect(":memory:")) as expected:
-        expected.executescript(SCHEMA)
+        expected.executescript(SCHEMA_V5 if version==5 else SCHEMA)
         query="SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name"
         if list(conn.execute(query))!=list(expected.execute(query)):
             # sqlite_master SQL can differ by IF NOT EXISTS on older migrations;

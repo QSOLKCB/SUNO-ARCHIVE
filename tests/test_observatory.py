@@ -44,7 +44,7 @@ class ObservatoryTests(unittest.TestCase):
     def test_migration_preserves_existing_objects(self):
         original = self.media()
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links; DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks; DROP TABLE releases; "
+            conn.executescript("DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links; DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks; DROP TABLE releases; "
                                "DROP TABLE acquisition_receipts; DROP TABLE acquisition_events; "
                                "DROP TABLE acquisition_attempts; DROP TABLE provider_links; DROP TABLE inventory_items; "
                                "DROP TABLE inventory_snapshots; PRAGMA user_version=1;")
