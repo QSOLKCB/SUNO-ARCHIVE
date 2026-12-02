@@ -32,3 +32,7 @@
 ## ARCHIVE-005
 
 - Never overwrite package destinations or alter originals. Export only selected release assets; private evidence opt-in. No transcode or automatic distribution clearance. Verify packages independently. Keep arbitrary sensitive metadata in the local ledger.
+
+## ARCHIVE-006
+
+- Loopback only, exact Host, same-origin mutation and CSRF token, read-only default. No generic filesystem, uploads, provider calls or active document rendering. No CDN or frontend dependencies. Explicit export root and confirmation.
