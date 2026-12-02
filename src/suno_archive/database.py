@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA = """
 CREATE TABLE objects (
     digest TEXT PRIMARY KEY CHECK(length(digest)=64 AND digest NOT GLOB '*[^0-9a-f]*'),
@@ -150,7 +150,20 @@ CREATE TABLE vault_identity (
 INSERT INTO vault_identity VALUES (1,lower(hex(randomblob(16))));
 PRAGMA user_version=5;
 """
-SCHEMA += OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA + LEDGER_SCHEMA + PHOENIX_SCHEMA
+WORKBENCH_SCHEMA = """
+CREATE TABLE batch_runs (
+ id TEXT PRIMARY KEY, plan TEXT NOT NULL, decisions TEXT NOT NULL,
+ decision_sha256 TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE batch_items (
+ batch_id TEXT NOT NULL REFERENCES batch_runs(id), name TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','in_flight','completed','failed')),
+ result TEXT, PRIMARY KEY(batch_id,name)
+);
+PRAGMA user_version=6;
+"""
+SCHEMA_V5 = SCHEMA + OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA + LEDGER_SCHEMA + PHOENIX_SCHEMA
+SCHEMA = SCHEMA_V5 + WORKBENCH_SCHEMA
 
 def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
     mode = "rwc" if create else "rw"
@@ -160,7 +173,7 @@ def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")
-        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, SCHEMA_VERSION):
+        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, 5, SCHEMA_VERSION):
             raise ValueError("unsupported catalogue schema")
         return conn
     except BaseException:

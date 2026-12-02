@@ -1,0 +1,15 @@
+# Studio Workbench
+
+Back up then migrate to schema 6. Schema-5 Phoenix backups remain verifiable/restorable and can be migrated after restore. The batch journal is additive; no original media is rewritten.
+
+    uv run --locked --offline python archive.py --vault /private/vault batch-plan /private/inbox
+    uv run --locked --offline python archive.py --vault /private/vault batch-apply /private/inbox PLAN_SHA /private/decisions.json --owner-authorized
+    uv run --locked --offline python archive.py --vault /private/vault batch-history --batch PLAN_SHA
+
+Plan scans only direct entries (max 500); directories are skipped, symlinks and special files rejected. File types are extension-based suggestions, audio is inspected by existing import service, evidence is inert. Decisions JSON maps exact filenames to {"track_id":null} for new/idempotent audio, or {"track_id":"LOCAL_UUID"} for explicit representation association. For evidence use {"subject_kind":"track","subject_id":"LOCAL_UUID","role":"lyrics","sensitive":true} (or release). Select only desired items. Stem matches and duplicate hashes never establish provider identity. Claim the deterministic current plan once before writes, and bind publication to expected hashes/length. Item state is persisted before service invocation and outcome afterwards. A crash between those two transactions leaves in_flight, not proof of failure; inspect actual catalogue before manual reconciliation. No automatic retry, no all-or-nothing batch promise. Repeated evidence associations with same digest/subject/role/sensitivity are idempotent for batch imports. General import still uses its probe-only validation.
+
+    uv run --locked --offline python archive.py --vault /private/vault serve --enable-edits --import-root /private/inbox --backup-root /private/backups --export-root /private/exports
+
+All flags are optional, each grants only its corresponding local mutation. Default is read-only. The browser uses explicit owner confirmations, fixed operations and roots; no arbitrary filesystem browser or uploads. Mutation requests have session replay protection and assertion edits check the current assertion IDs transactionally. A single unambiguous active text assertion projects a corrected title/artist/edition/date into views/export without replacing historical values; conflicting assertions remain visible and the original field is retained. New release editions and explicit track positions avoid overwriting old sequences. Use CLI for recovery, complex evidence edits and restoration; never restore over the live vault.
+
+Backups shown in the configured directory are unverified until checked; verify/compare explicitly. Lyrics evidence is bounded UTF-8 text returned as JSON, rendered with textContent only. Native player does not convert media; unsupported format must be selected from available originals. HTTP tests are not browser acceptance. Server remains single-threaded; long local operations block other HTTP requests. No live provider operations.

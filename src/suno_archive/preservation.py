@@ -32,7 +32,7 @@ def digest_json(value):
     return hashlib.sha256(canonical_json(value).encode("ascii")).hexdigest()
 
 def require_v3(conn):
-    if conn.execute("PRAGMA user_version").fetchone()[0] not in (3, 4, 5):
+    if conn.execute("PRAGMA user_version").fetchone()[0] not in (3, 4, 5, 6):
         raise ValueError("run migrate before using preservation")
 
 def valid_format(format_):

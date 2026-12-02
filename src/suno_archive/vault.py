@@ -49,7 +49,7 @@ class Vault:
             raise ValueError("not an initialized vault or unsafe vault layout")
         return connect(self.db)
 
-    def import_file(self, source, *, track_id=None, title=None):
+    def import_file(self, source, *, track_id=None, title=None, expected_digest=None, expected_size=None):
         source = Path(source).expanduser().absolute()
         if source.resolve().is_relative_to(self.root):
             raise ValueError("source must be outside the vault")
@@ -69,12 +69,17 @@ class Vault:
                         dir=self.staging, prefix="import-", delete=False) as output:
                     stage = Path(output.name)
                     before = os.fstat(original.fileno())
+                    if expected_size is not None and before.st_size != expected_size:
+                        raise ValueError("planned source size changed")
                     h = hashlib.sha256()
                     size = 0
                     while chunk := original.read(CHUNK):
-                        output.write(chunk)
+                        if output.write(chunk) != len(chunk):
+                            raise ValueError("short staging write")
                         h.update(chunk)
                         size += len(chunk)
+                        if expected_size is not None and size > expected_size:
+                            raise ValueError("planned source size changed")
                     after = os.fstat(original.fileno())
                     if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
                             after.st_size, after.st_mtime_ns, after.st_ctime_ns
@@ -85,6 +90,9 @@ class Vault:
                     output.flush()
                     os.fsync(output.fileno())
                 digest = h.hexdigest()
+                if ((expected_digest is not None and digest != expected_digest)
+                        or (expected_size is not None and size != expected_size)):
+                    raise ValueError("planned source bytes changed")
                 dest = object_path(self.root, digest)
                 row = conn.execute("SELECT * FROM objects WHERE digest=?", (digest,)).fetchone()
                 if dest.parent.exists() or dest.parent.is_symlink():
@@ -239,6 +247,9 @@ class Vault:
                             or not isinstance(identities[0][1], str)
                             or not re.fullmatch("[0-9a-f]{32}", identities[0][1])):
                         errors.append({"kind": "vault_identity_integrity"})
+                if conn.execute("PRAGMA user_version").fetchone()[0] >= 6:
+                    from .workbench import verify_batches
+                    errors.extend(verify_batches(conn))
                 counts = {table: conn.execute("SELECT count(*) FROM " + table).fetchone()[0]
                           for table in ("tracks", "objects", "imports")}
             finally:

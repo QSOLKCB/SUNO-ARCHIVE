@@ -19,7 +19,7 @@ FIELDS = ("title", "alternate_titles", "composer", "songwriter", "performer", "p
           "artist", "aliases", "creation_date", "publication_date", "recording_version",
           "release_version", "generation_platform", "generation_model", "prompt", "lyrics",
           "generation_history", "editing_history", "parent_composition", "derivative_relationship",
-          "source_reference", "owner_notes", "rights")
+          "source_reference", "owner_notes", "label", "rights")
 ROLES = ("lyrics", "artwork", "rights_document", "distribution_receipt",
          "release_metadata", "historical_document")
 EVENTS = ("submission", "published", "takedown", "withdrawal", "re_release")
@@ -93,13 +93,34 @@ def validate_assertion(field, classification, value):
         if classification=="UNKNOWN" and (value["commercial_use"]!="unknown" or value["distribution"]!="unknown"):
             raise ValueError("unknown rights cannot assert permission")
 
+def current_ids(conn,kind,identity,field):
+    column="track_id" if kind=="track" else "release_id"
+    return [r[0] for r in conn.execute(
+        "SELECT a.id FROM assertions a WHERE a."+column+"=? AND a.field=? "
+        "AND NOT EXISTS(SELECT 1 FROM assertions b WHERE b.supersedes=a.id) ORDER BY a.id",
+        (identity,field))]
+
+def effective_text(dossier,field,original):
+    rows=[a for a in dossier["assertions"] if a["field"]==field]
+    superseded={a["supersedes"] for a in rows if a["supersedes"]}
+    active=[a for a in rows if a["id"] not in superseded]
+    if (len(active)==1 and active[0]["classification"] not in ("UNKNOWN","DISPUTED","INFERRED")
+            and isinstance(active[0]["value"],str) and active[0]["value"].strip()):
+        return active[0]["value"]
+    return original
+
 def assertion(vault, kind, identity, field, classification, value, *, supersedes=None,
-              evidence_id=None, source=None, observed_at=None):
+              evidence_id=None, source=None, observed_at=None, expected_current=None):
     validate_assertion(field, classification, value)
     text(source,nullable=True)
     day(observed_at)
     with transaction(vault) as conn:
         track,release=subject(conn,kind,identity)
+        if expected_current is not None:
+            active=current_ids(conn,kind,identity,field)
+            if (not isinstance(expected_current,list) or sorted(expected_current)!=active
+                    or (supersedes is not None and supersedes not in active)):
+                raise ValueError("stale assertion history")
         if supersedes:
             prior=conn.execute("SELECT * FROM assertions WHERE id=?", (supersedes,)).fetchone()
             if not prior or (prior["track_id"],prior["release_id"],prior["field"])!=(track,release,field):
@@ -189,7 +210,7 @@ def evidence_ok(vault,digest,size):
     return (all(directory(p) for p in (path.parent,path.parent.parent,path.parent.parent.parent))
             and regular(path) and hash_file(path)==(digest,size))
 
-def attach(vault,kind,identity,role,source,*,sensitive=True):
+def attach(vault,kind,identity,role,source,*,sensitive=True,expected_digest=None,expected_size=None,idempotent=False):
     if role not in ROLES or type(sensitive) is not bool:
         raise ValueError("invalid evidence role")
     source=Path(source).expanduser().absolute()
@@ -218,6 +239,9 @@ def attach(vault,kind,identity,role,source,*,sensitive=True):
                 out.flush()
                 os.fsync(out.fileno())
             digest=h.hexdigest()
+            if ((expected_digest is not None and digest!=expected_digest)
+                    or (expected_size is not None and total!=expected_size)):
+                raise ValueError("planned evidence bytes changed")
             dest=evidence_path(vault,digest)
             for folder in (dest.parent.parent.parent,dest.parent.parent,dest.parent):
                 if not folder.exists() and not folder.is_symlink():
@@ -240,6 +264,12 @@ def attach(vault,kind,identity,role,source,*,sensitive=True):
             fsync_dir(dest.parent)
             if not existing:
                 conn.execute("INSERT INTO evidence_objects VALUES (?,?)",(digest,total))
+            if idempotent:
+                prior=conn.execute("SELECT id FROM evidence_links WHERE digest=? AND track_id IS ? "
+                                   "AND release_id IS ? AND role=? AND sensitive=? ORDER BY id LIMIT 1",
+                                   (digest,track,release,role,int(sensitive))).fetchone()
+                if prior:
+                    return {"evidence_id":prior[0],"sha256":digest,"size":total,"already_attached":True}
             eid=str(uuid.uuid4())
             conn.execute("INSERT INTO evidence_links VALUES (?,?,?,?,?,?,?)",
                          (eid,digest,track,release,role,now(),int(sensitive)))
@@ -281,9 +311,16 @@ def release_conn(conn,rid):
     events=[dict(r) for r in conn.execute("SELECT * FROM distribution_events WHERE release_id=? ORDER BY seq",(rid,))]
     for e in events:
         e["details"]=json.loads(e["details"])
-    return {"release":release,"tracks":tracks,"dossier":dossier_conn(conn,"release",rid),
-            "distribution":events,"track_dossiers":[dossier_conn(conn,"track",t["track_id"])
-                                                 for t in tracks]}
+    rd=dossier_conn(conn,"release",rid)
+    td=[dossier_conn(conn,"track",t["track_id"]) for t in tracks]
+    # Preserve original fields in the catalogue; project unambiguous corrections.
+    for field,assertion_field in (("title","title"),("artist","artist"),("label","label"),
+                                 ("publication_date","publication_date"),("edition","release_version")):
+        release[field]=effective_text(rd,assertion_field,release[field])
+    for t,d in zip(tracks,td):
+        t["title"]=effective_text(d,"title",t["title"])
+    return {"release":release,"tracks":tracks,"dossier":rd,
+            "distribution":events,"track_dossiers":td}
 
 def release_detail(vault,rid):
     with transaction(vault,write=False) as conn:

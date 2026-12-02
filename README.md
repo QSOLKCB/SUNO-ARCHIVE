@@ -2,7 +2,7 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.7.0 candidate — ARCHIVE-007A: The Phoenix Protocol
+## v0.8.0 candidate — ARCHIVE-007B: The Studio Workbench
 
 ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
@@ -59,7 +59,7 @@ Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
 ### Catalogue observatory
 
-Back up an existing vault before the explicit, additive migration (new vaults start at schema 5):
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 6):
 
 ```sh
 uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
@@ -92,3 +92,7 @@ Run `uv run --locked --offline python archive.py --vault /private/vault serve` t
 ### Phoenix backup and recovery
 
 Migrate to schema 5 after making an independent quiescent copy of older vaults. Use `backup-create DEST --owner-authorized`, `backup-verify BACKUP`, `backup-inspect BACKUP`, `backup-compare BEFORE AFTER` and `--vault NEW_DEST restore BACKUP --owner-authorized`. See [Phoenix manual](docs/PHOENIX.md). No overwrite or automatic repair. Backup contains the private catalogue and must be protected.
+
+### Studio Workbench
+
+Migrate to schema 6 after backup. `batch-plan DIRECTORY`, `batch-apply DIRECTORY PLAN_SHA DECISIONS.json --owner-authorized`, and `batch-history` provide durable local import results. Enable console edits with `--enable-edits`, restrict import to `--import-root`, and backup creation to `--backup-root`. See [Workbench guide](docs/WORKBENCH.md). No live acquisition.

@@ -1,13 +1,36 @@
 "use strict";
 const main=document.getElementById("main");
-let session=null, generation=0;
+let session=null, generation=0, queue=[], queueIndex=0;
 function el(tag,text,parent){const n=document.createElement(tag);if(text!==null)n.textContent=String(text);if(parent)parent.append(n);return n;}
 function button(text,parent,action){const b=el("button",text,parent);b.type="button";b.addEventListener("click",()=>run(action));return b;}
 function json(value,parent){el("pre",JSON.stringify(value,null,2),parent);}
 function start(title){main.replaceChildren();el("h2",title,main);}
 async function api(path,options){const r=await fetch(path,{cache:"no-store",...options});const v=await r.json();if(!r.ok)throw Error(v.error||"Request failed");return v;}
-async function run(action){try{await action();}catch(e){el("p","Request failed: "+e.message,main).className="warn";}}
+async function run(action){const status=document.getElementById("activity");status.textContent="Working…";try{await action();status.textContent="Ready";}catch(e){status.textContent="Request failed";el("p","Request failed: "+e.message,main).className="warn";}}
 function query(path,values){return path+"?"+new URLSearchParams(values);}
+function post(path,value){return api(path,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":session.csrf},body:JSON.stringify({...value,approved:true,request_id:crypto.randomUUID().replaceAll("-","")})});}
+function field(parent,label,initial=""){const l=el("label",label,parent);const i=el("input",null,l);i.value=initial;return i;}
+function choice(parent,label,values){const l=el("label",label,parent);const s=el("select",null,l);for(const v of values){const o=el("option",v,s);o.value=v;}return s;}
+function editPanel(parent,kind,id){
+ if(!session.can_edit)return;
+ const a=el("article",null,parent);el("h3","Append provenance assertion",a);
+ const f=choice(a,"Field",["title","alternate_titles","artist","composer","songwriter","performer","production","recording_version","release_version","publication_date","label","lyrics","owner_notes","rights"]);
+ const c=choice(a,"Classification",["OWNER_ASSERTED","DOCUMENT_SUPPORTED","UNKNOWN","DISPUTED","IMPORTED_METADATA","PROVIDER_OBSERVED","INFERRED"]);
+ const v=el("textarea",null,a);v.setAttribute("aria-label","Assertion JSON value");v.placeholder='JSON value, e.g. "Corrected title"';
+ const prior=field(a,"Supersedes assertion ID (optional)"), evidence=field(a,"Evidence ID (optional)");
+ let observed=null;
+ button("Inspect current assertion IDs",a,async()=>{const d=await api(query("/api/dossier",{kind,id}));const rows=d.assertions.filter(x=>x.field===f.value);const replaced=new Set(rows.map(x=>x.supersedes));observed={field:f.value,ids:rows.filter(x=>!replaced.has(x.id)).map(x=>x.id).sort()};json(observed,a);});
+ button("Record assertion",a,async()=>{if(!observed||observed.field!==f.value)throw Error("Inspect current assertions first");if(!confirm("Append this assertion without erasing history?"))return;json(await post("/api/edit",{operation:"assert",args:{kind,identity:id,field:f.value,classification:c.value,value:JSON.parse(v.value),supersedes:prior.value||null,evidence_id:evidence.value||null,expected_current:observed.ids}}),a);observed=null;});
+ const scheme=kind==="track"?"ISRC":"GTIN";const ident=field(a,scheme+" (existing identifier)");
+ button("Record "+scheme,a,async()=>{if(confirm("Record the existing identifier?"))json(await post("/api/edit",{operation:"identifier",args:{kind,identity:id,scheme,value:ident.value}}),a);});
+}
+function setQueue(items,index=0){queue=items;queueIndex=index;playQueue();}
+function playQueue(){const player=document.getElementById("player");if(!queue.length)return;const item=queue[queueIndex];player.src="/media/"+encodeURIComponent(item.digest);document.getElementById("now-playing").textContent=item.title+" · "+(item.codec||item.format||"original");player.play().catch(()=>{document.getElementById("activity").textContent="Playback unavailable; select another original or use native controls.";});}
+function stepQueue(delta){const next=queueIndex+delta;if(next>=0&&next<queue.length){queueIndex=next;playQueue();}}
+document.getElementById("previous-track").addEventListener("click",()=>stepQueue(-1));
+document.getElementById("next-track").addEventListener("click",()=>stepQueue(1));
+document.getElementById("player").addEventListener("ended",()=>stepQueue(1));
+document.getElementById("player").addEventListener("error",()=>{document.getElementById("activity").textContent="Playback failed: browser format support or media unavailable.";});
 async function dashboard(){
  const g=++generation;const data=await api("/api/dashboard");if(g!==generation)return;
  start("Archive overview");const grid=el("section",null,main);grid.className="metrics";
@@ -38,10 +61,14 @@ async function track(id){
  button("Back to catalogue",main,()=>catalogue());
  for(const e of d.evidence)artwork(e,main);
  for(const m of d.media){const a=el("article",null,main);el("p",m.format+" · "+m.status,a);if(m.status==="present_length_matches"){const audio=el("audio",null,a);audio.controls=true;audio.preload="none";audio.src="/media/"+encodeURIComponent(m.digest);}el("p",m.digest,a).className="muted";}
- el("h3","Provenance history and lyrics assertions",main);json(d.assertions,main);el("h3","Evidence references",main);json(d.evidence,main);el("p",d.integrity_basis,main);
+ el("h3","Provenance history and lyrics assertions",main);json(d.assertions,main);el("h3","Evidence references",main);json(d.evidence,main);
+ for(const e of d.evidence.filter(x=>x.role==="lyrics"))button("View archived lyrics",main,async()=>el("pre",(await api(query("/api/lyrics",{id:e.id}))).text,main));
+ for(const m of d.media.filter(x=>x.status==="present_length_matches"))button("Play original "+m.format,main,()=>setQueue([{...m,title:d.track.title}]));
+ el("p","Import IDs for release construction",main);json(d.imports,main);el("p",d.integrity_basis,main);editPanel(main,"track",id);
 }
 async function releases(page=1){
  const g=++generation;const d=await api(query("/api/releases",{page}));if(g!==generation)return;start("Release workspace");
+ if(session.can_edit){const a=el("article",null,main);el("h3","Create release edition",a);const title=field(a,"Title"),edition=field(a,"Edition","Original"),artist=field(a,"Artist"),kind=choice(a,"Type",["single","ep","album"]),date=field(a,"Publication date (YYYY-MM-DD)"),label=field(a,"Label"),parent=field(a,"Parent edition ID (optional)");button("Create edition",a,async()=>{if(confirm("Create a new release edition?")){const r=await post("/api/edit",{operation:"release-create",args:{title:title.value,edition:edition.value,kind:kind.value,artist:artist.value,label:label.value||null,publication_date:date.value||null,parent_id:parent.value||null}});await release(r.release_id);}});}
  for(const r of d.releases){const a=el("article",null,main);el("h3",r.title,a);el("p",r.artist+" · "+r.edition+" · "+r.kind,a);button("Open release",a,()=>release(r.id));}
  button("Previous",main,()=>releases(page-1)).disabled=page===1;button("Next",main,()=>releases(page+1)).disabled=!d.more;
 }
@@ -50,8 +77,11 @@ async function release(id){
  for(const e of d.dossier.evidence)artwork(e,a);el("h3",d.release.artist,a);el("p",d.release.edition+" · "+(d.release.publication_date||"Unknown publication date"),a);
  for(const t of d.tracks){const line=el("p",t.disc+"."+t.position+" "+t.title,a);button("Details",line,()=>track(t.track_id));}
  el("h3","Edition, identifiers and distribution history",main);json({release:d.release,identifiers:d.dossier.identifiers,distribution:d.distribution,credits:d.track_dossiers.map(x=>({subject:x.subject_id,assertions:x.assertions,identifiers:x.identifiers}))},main);
+ button("Play album in order",a,()=>setQueue(d.tracks.map(t=>({digest:t.digest,title:t.title,format:t.metadata.format?.format_name}))));
+ editPanel(main,"release",id);
+ if(session.can_edit){const e=el("article",null,main);el("h3","Assign original recording",e);const imp=field(e,"Import ID"),disc=field(e,"Disc","1"),position=field(e,"Position",String(d.tracks.length+1));button("Add recording",e,async()=>{if(confirm("Assign this recording at the specified position?")){await post("/api/edit",{operation:"release-track",args:{release:id,import_id:imp.value,disc:Number(disc.value),position:Number(position.value)}});await release(id);}});const event=choice(e,"Distribution event",["submission","published","takedown","withdrawal","re_release"]),dist=field(e,"Distributor"),date=field(e,"Date (YYYY-MM-DD)");button("Record distribution event",e,async()=>{if(confirm("Append distribution event?"))json(await post("/api/edit",{operation:"distribution",args:{release:id,event:event.value,distributor:dist.value,occurred_at:date.value||null,details:{}}}),e);});}
  const box=el("article",null,main);button("Run reconstruction preflight",box,async()=>json(await api(query("/api/preflight",{id})),box));
- for(const mode of ["private","distributor"]){const b=button("Export "+mode+" package",box,async()=>{if(!window.confirm("Export original media and selected metadata to the configured private export directory? Review package before sharing."))return;json(await api("/api/export",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":session.csrf},body:JSON.stringify({release:id,mode,approved:true})}),box);});b.disabled=session.read_only;}
+ for(const mode of ["private","distributor"]){const b=button("Export "+mode+" package",box,async()=>{if(!window.confirm("Export original media and selected metadata to the configured private export directory? Review package before sharing."))return;json(await post("/api/export",{release:id,mode}),box);});b.disabled=!session.can_export;}
 }
 async function preservation(){
  ++generation;start("Preservation workspace");el("p","LIVE_ACQUISITION_UNQUALIFIED — no provider download controls.",main).className="warn";
@@ -59,6 +89,15 @@ async function preservation(){
  const input=el("input",null,a);input.placeholder="Inventory snapshot SHA-256";input.setAttribute("aria-label","Snapshot SHA-256");button("Plan WAV preservation",a,async()=>json(await api(query("/api/plan",{snapshot:input.value,format:"wav"})),a));
  el("h3","Backup guidance",main);el("p","Stop all archive processes. Copy the entire private vault to an independent device. Verify the restored copy before relying on it. This is not a completed disaster-recovery qualification.",main);
 }
-const views={dashboard,catalogue,releases,preservation};
+async function workbench(){
+ ++generation;start("Studio workbench");
+ const a=el("article",null,main);el("h3","Batch import",a);
+ if(session.can_import){button("Dry-run configured directory",a,async()=>{const p=await api("/api/batch-plan");json(p,a);const picks=el("div",null,a);const controls=[];for(const item of p.items.filter(x=>x.sha256)){const line=el("article",null,picks);const check=el("input",null,line);check.type="checkbox";check.setAttribute("aria-label","Select "+item.name);el("span",item.name+" · "+item.kind,line);if(item.kind==="audio"){const target=field(line,"Local track ID (blank: new or repeat source)");controls.push({item,check,decision:()=>({track_id:target.value||null})});}else{const kind=choice(line,"Subject",["track","release"]),target=field(line,"Subject ID"),role=choice(line,"Role",["lyrics","artwork","rights_document","distribution_receipt","release_metadata","historical_document"]);role.value=item.kind;const sensitive=el("input",null,line);sensitive.type="checkbox";sensitive.checked=true;sensitive.setAttribute("aria-label","Private evidence");controls.push({item,check,decision:()=>({subject_kind:kind.value,subject_id:target.value,role:role.value,sensitive:sensitive.checked})});}}button("Apply selected plan items",picks,async()=>{const decisions=Object.fromEntries(controls.filter(x=>x.check.checked).map(x=>[x.item.name,x.decision()]));if(!Object.keys(decisions).length)throw Error("Select items");if(confirm("Preserve selected authorized files exactly as planned?"))json(await post("/api/batch-apply",{plan_id:p.plan_id,decisions}),picks);});});}else el("p","Import disabled. Configure --import-root.",a);
+ button("Batch history",a,async()=>json(await api("/api/batch-history"),a));
+ const b=el("article",null,main);el("h3","Phoenix backups",b);
+ if(session.can_backup){button("Create verified backup",b,async()=>{if(confirm("Create a new private verified backup?"))json(await post("/api/backup-create",{}),b);});button("Inspect backup history",b,async()=>{const r=await api("/api/backups");json(r,b);for(const x of r.backups)button("Verify "+x.name,b,async()=>json(await api(query("/api/backup-verify",{name:x.name})),b));});const before=field(b,"Earlier backup name"),after=field(b,"Later backup name");button("Compare verified backups",b,async()=>json(await api(query("/api/backup-compare",{before:before.value,after:after.value})),b));}else el("p","Backup root not configured.",b);
+ el("p","Restore via CLI into a new destination after independent backup verification. Never overwrite the live vault.",b);
+}
+const views={dashboard,catalogue,releases,preservation,workbench};
 for(const b of document.querySelectorAll("nav button"))b.addEventListener("click",()=>{for(const other of document.querySelectorAll("nav button"))other.removeAttribute("aria-current");b.setAttribute("aria-current","true");run(()=>views[b.dataset.view]());});
 run(async()=>{session=await api("/api/session");document.getElementById("mode").textContent=session.read_only?"Read-only · loopback":"Export-enabled · loopback";await dashboard();});
