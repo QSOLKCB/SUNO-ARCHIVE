@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 SCHEMA = """
 CREATE TABLE objects (
     digest TEXT PRIMARY KEY CHECK(length(digest)=64 AND digest NOT GLOB '*[^0-9a-f]*'),
@@ -173,7 +173,34 @@ CREATE INDEX assertions_supersedes ON assertions(supersedes);
 PRAGMA user_version=7;
 """
 SCHEMA_V6 = SCHEMA_V5 + WORKBENCH_SCHEMA
-SCHEMA = SCHEMA_V6 + RECOVERY_SCHEMA
+HANDOFF_SCHEMA = """
+CREATE TABLE handoff_runs (
+ id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, plan TEXT NOT NULL,
+ declaration TEXT NOT NULL, checksum TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('in_flight','failed','preserved')),
+ created_at TEXT NOT NULL
+);
+CREATE TABLE handoff_items (
+ id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES handoff_runs(id),
+ ordinal INTEGER NOT NULL, audio_digest TEXT REFERENCES objects(digest),
+ evidence_digest TEXT REFERENCES evidence_objects(digest),
+ receipt TEXT NOT NULL, checksum TEXT NOT NULL,
+ CHECK((audio_digest IS NULL)!=(evidence_digest IS NULL)),
+ UNIQUE(run_id,ordinal)
+);
+CREATE INDEX handoff_audio ON handoff_items(audio_digest);
+CREATE INDEX handoff_evidence ON handoff_items(evidence_digest);
+CREATE TABLE handoff_bindings (
+ item_id TEXT PRIMARY KEY REFERENCES handoff_items(id),
+ import_id TEXT UNIQUE REFERENCES imports(id),
+ evidence_id TEXT UNIQUE REFERENCES evidence_links(id),
+ binding TEXT NOT NULL, checksum TEXT NOT NULL,
+ CHECK((import_id IS NULL)!=(evidence_id IS NULL))
+);
+PRAGMA user_version=8;
+"""
+SCHEMA_V7 = SCHEMA_V6 + RECOVERY_SCHEMA
+SCHEMA = SCHEMA_V7 + HANDOFF_SCHEMA
 
 def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
     mode = "rwc" if create else "rw"
@@ -183,7 +210,7 @@ def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")
-        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
+        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
             raise ValueError("unsupported catalogue schema")
         return conn
     except BaseException:

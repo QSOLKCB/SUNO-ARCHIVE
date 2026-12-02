@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory, preservation, ledger, foundry, console, phoenix, workbench, recovery
+from . import observatory, preservation, ledger, foundry, console, phoenix, workbench, recovery, handoff
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -20,7 +20,7 @@ def main(argv=None):
     imp.add_argument("--title", help="title for new track")
     commands.add_parser("list")
     commands.add_parser("verify")
-    commands.add_parser("migrate", help="upgrade an existing vault to schema v7")
+    commands.add_parser("migrate", help="upgrade an existing vault to schema v8")
     inv = commands.add_parser("inventory-import", help="import a normalized read-only MCP inventory")
     inv.add_argument("source")
     commands.add_parser("inventory-list", help="list preserved inventory snapshots")
@@ -34,22 +34,23 @@ def main(argv=None):
     plan.add_argument("snapshot")
     plan.add_argument("--format", choices=preservation.FORMATS, required=True)
     plan.add_argument("--entitlements", help="optional local JSON mapping song UUID to evidence label")
-    handoff = commands.add_parser("preserve-file", help="preserve an authorized local original")
-    handoff.add_argument("snapshot")
-    handoff.add_argument("song")
-    handoff.add_argument("source")
-    handoff.add_argument("--format", choices=preservation.FORMATS, required=True)
-    handoff.add_argument("--plan-id", required=True)
-    handoff.add_argument("--sha256", required=True)
-    handoff.add_argument("--size", type=int, required=True)
-    handoff.add_argument("--entitlement", choices=preservation.ENTITLEMENTS, default="unknown")
-    handoff.add_argument("--owner-authorized", action="store_true")
+    preserve = commands.add_parser("preserve-file", help="preserve an authorized local original")
+    preserve.add_argument("snapshot")
+    preserve.add_argument("song")
+    preserve.add_argument("source")
+    preserve.add_argument("--format", choices=preservation.FORMATS, required=True)
+    preserve.add_argument("--plan-id", required=True)
+    preserve.add_argument("--sha256", required=True)
+    preserve.add_argument("--size", type=int, required=True)
+    preserve.add_argument("--entitlement", choices=preservation.ENTITLEMENTS, default="unknown")
+    preserve.add_argument("--owner-authorized", action="store_true")
     commands.add_parser("receipts", help="list durable acquisition states and receipts")
     ledger.add_commands(commands)
     foundry.add_commands(commands)
     phoenix.add_commands(commands)
     workbench.add_commands(commands)
     recovery.add_commands(commands)
+    handoff.add_commands(commands)
     web = commands.add_parser("serve", help="loopback-only local Creator's Console")
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--export-root", help="explicitly enable package exports to this existing private directory")
@@ -94,6 +95,8 @@ def main(argv=None):
                                                 args.size, approved=args.owner_authorized)
         elif args.command == "receipts":
             result = preservation.receipts(vault)
+        elif args.command in handoff.COMMANDS:
+            result = handoff.dispatch(vault, args)
         elif args.command in recovery.COMMANDS:
             result = recovery.dispatch(vault, args)
         elif args.command in workbench.COMMANDS:

@@ -214,9 +214,12 @@ class Vault:
                             errors.append({"kind": "orphan", "sha256": p.name})
                 for p in sorted(self.staging.iterdir()):
                     errors.append({"kind": "staging_residue", "path": p.name})
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                handoff_refs = (" AND NOT EXISTS (SELECT 1 FROM handoff_items h WHERE h.audio_digest=objects.digest)"
+                                if version >= 8 else "")
                 for row in conn.execute(
                     "SELECT digest FROM objects WHERE NOT EXISTS "
-                    "(SELECT 1 FROM imports WHERE imports.digest=objects.digest)"):
+                    "(SELECT 1 FROM imports WHERE imports.digest=objects.digest)" + handoff_refs):
                     errors.append({"kind": "unreferenced_object", "sha256": row[0]})
                 for row in conn.execute(
                     "SELECT id FROM tracks WHERE NOT EXISTS "
@@ -253,6 +256,9 @@ class Vault:
                 if conn.execute("PRAGMA user_version").fetchone()[0] >= 7:
                     from .recovery import verify_notes
                     errors.extend(verify_notes(conn))
+                if version >= 8:
+                    from .handoff import verify_receipts
+                    errors.extend(verify_receipts(conn))
                 counts = {table: conn.execute("SELECT count(*) FROM " + table).fetchone()[0]
                           for table in ("tracks", "objects", "imports")}
             finally:

@@ -97,10 +97,10 @@ class LedgerTests(unittest.TestCase):
 
     def test_migration_v3(self):
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links;"
+            conn.executescript("DROP TABLE handoff_bindings; DROP TABLE handoff_items; DROP TABLE handoff_runs; DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; DROP TABLE distribution_events; DROP TABLE assertions; DROP TABLE evidence_links;"
                                "DROP TABLE evidence_objects; DROP TABLE identifiers; DROP TABLE release_tracks;"
                                "DROP TABLE releases; PRAGMA user_version=3;")
         original=self.vault.catalogue()
-        self.assertEqual(o.migrate(self.vault),{"schema_version":7,"migrated":True})
+        self.assertEqual(o.migrate(self.vault),{"schema_version":8,"migrated":True})
         self.assertEqual(self.vault.catalogue(),original)
-        self.assertEqual(o.migrate(self.vault),{"schema_version":7,"migrated":False})
+        self.assertEqual(o.migrate(self.vault),{"schema_version":8,"migrated":False})

@@ -92,3 +92,23 @@ class WorkbenchHTTPTests(unittest.TestCase):
             "Origin": self.server.origin, "Content-Type": "application/json",
             "X-CSRF-Token": self.server.csrf, "Content-Length": str(MAX_BATCH_BODY + 1)})
         self.assertEqual(conn.getresponse().status, 400)
+
+    def test_handoff_routes_and_explicit_reconciliation(self):
+        from unittest.mock import patch
+        status,plan=self.request("/api/handoff-plan?name=synthetic.wav")
+        self.assertEqual(status,200)
+        self.assertEqual(self.request("/api/handoff-plan?name=..%2Fvault")[0],400)
+        payload={"approved":True,"request_id":"8"*32,"name":"synthetic.wav",
+                 "plan_id":plan["plan_id"],"declaration":{"source":"official_browser"}}
+        self.assertEqual(self.request("/api/handoff-apply",payload,csrf=False)[0],403)
+        with patch("suno_archive.handoff.validate_local",return_value={"format":{"format_name":"wav"},
+                "streams":[{"codec_type":"audio","codec_name":"pcm_s16le"}]}):
+            status,result=self.request("/api/handoff-apply",payload)
+        self.assertEqual(status,201,result)
+        self.assertEqual(self.request("/api/handoff-apply",payload)[0],400)
+        item=result["items"][0]["receipt"]["id"]
+        self.assertEqual(self.request("/api/handoff-history")[1]["unresolved_audio"],1)
+        self.assertEqual(self.request("/api/handoff-bind",{"approved":True,"request_id":"9"*32,"item":item,
+                         "binding":{"mode":"local","track_id":None}})[0],201)
+        self.assertEqual(self.request("/api/handoff-history")[1]["unresolved_audio"],0)
+        self.assertTrue(self.vault.verify()["ok"])

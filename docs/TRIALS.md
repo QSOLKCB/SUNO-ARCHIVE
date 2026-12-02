@@ -41,3 +41,5 @@ Owner checklist before v1.0.0:
 4. Verify restored vault, inspect real album, reconstruct package, compare manifests to reference and check actual playback/artwork/lyrics/credits in browser.
 5. Review unresolved rights, identifier gaps, original format and distributor requirements; no implied clearance.
 6. Independent adversarial review and owner acceptance explicitly recorded. Only then consider v1.0.0. Keep previous backups and logs private.
+
+ARCHIVE-010 rehearsal uses a synthetic completed browser-classified WAV and locally constructed generic ZIP, with explicit provider identity assertions. It checks handoff provenance and original ZIP bytes after restoring the disposable source vault in addition to original media hashes, package manifest identity and console HTTP inspection. The original mixed/adversarial lanes continue exercising legacy preservation. No historical private reference digest or actual official ZIP enters the fixtures.

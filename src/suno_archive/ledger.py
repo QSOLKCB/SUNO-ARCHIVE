@@ -303,15 +303,34 @@ def dossier(vault,kind,identity):
     with transaction(vault,write=False) as conn:
         return dossier_conn(conn,kind,identity)
 
-def release_conn(conn,rid):
+def release_conn(conn,rid,*,public_titles=False):
     subject(conn,"release",rid)
     release=dict(conn.execute("SELECT * FROM releases WHERE id=?",(rid,)).fetchone())
     tracks=[dict(r) for r in conn.execute(
         "SELECT rt.disc,rt.position,i.id AS import_id,i.track_id,i.digest,t.title,o.size,o.metadata "
         "FROM release_tracks rt JOIN imports i ON i.id=rt.import_id JOIN tracks t ON t.id=i.track_id "
         "JOIN objects o ON o.digest=i.digest WHERE rt.release_id=? ORDER BY rt.disc,rt.position",(rid,))]
+    has_handoffs = conn.execute("PRAGMA user_version").fetchone()[0] >= 8
     for t in tracks:
         t["metadata"]=json.loads(t["metadata"])
+        if has_handoffs:
+            if public_titles:
+                # A handoff-created track uses the private source basename as its
+                # catalogue title, even when a later import is selected for export.
+                first = conn.execute(
+                    "SELECT source_path FROM imports WHERE track_id=? ORDER BY rowid LIMIT 1",
+                    (t["track_id"],)).fetchone()
+                if first[0].startswith("handoff:"):
+                    t["title"] = "Local recording"
+            handoff=conn.execute("SELECT h.receipt,h.checksum FROM handoff_bindings b JOIN handoff_items h "
+                                 "ON h.id=b.item_id WHERE b.import_id=?",(t["import_id"],)).fetchone()
+            if handoff:
+                from .handoff import digest
+                receipt=json.loads(handoff["receipt"])
+                if digest(receipt)!=handoff["checksum"] or receipt["entry"]["sha256"]!=t["digest"]:
+                    raise ValueError("invalid handoff representation receipt")
+                t["metadata"]=receipt["observed"]
+                t["handoff"]=True
     events=[dict(r) for r in conn.execute("SELECT * FROM distribution_events WHERE release_id=? ORDER BY seq",(rid,))]
     for e in events:
         e["details"]=json.loads(e["details"])
@@ -374,8 +393,10 @@ def verify_ledger(vault,conn):
     for row in conn.execute("SELECT id,role FROM evidence_links"):
         if row["role"] not in ROLES:
             fail("evidence_role",row["id"])
+    handoff_refs=(" AND NOT EXISTS (SELECT 1 FROM handoff_items h WHERE h.evidence_digest=evidence_objects.digest)"
+                  if conn.execute("PRAGMA user_version").fetchone()[0]>=8 else "")
     for row in conn.execute("SELECT digest FROM evidence_objects WHERE NOT EXISTS "
-                            "(SELECT 1 FROM evidence_links WHERE evidence_links.digest=evidence_objects.digest)"):
+                            "(SELECT 1 FROM evidence_links WHERE evidence_links.digest=evidence_objects.digest)"+handoff_refs):
         fail("unreferenced_evidence",row[0])
     root=vault.root/"evidence"
     if root.exists() or root.is_symlink():

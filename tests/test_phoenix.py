@@ -115,8 +115,8 @@ class PhoenixTests(unittest.TestCase):
 
     def test_migrate_v4_identity_stable(self):
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; PRAGMA user_version=4;")
-        self.assertEqual(o.migrate(self.vault)["schema_version"],7)
+            conn.executescript("DROP TABLE handoff_bindings; DROP TABLE handoff_items; DROP TABLE handoff_runs; DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; DROP TABLE batch_items; DROP TABLE batch_runs; DROP TABLE vault_identity; PRAGMA user_version=4;")
+        self.assertEqual(o.migrate(self.vault)["schema_version"],8)
         first=self.create()["metadata"]["vault_id"]
         self.assertFalse(o.migrate(self.vault)["migrated"])
         self.assertEqual(p.create(self.vault,self.root/"second",approved=True)["metadata"]["vault_id"],first)
