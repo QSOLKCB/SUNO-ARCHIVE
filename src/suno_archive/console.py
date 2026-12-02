@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 from urllib.parse import urlsplit, parse_qs
 
-from . import ledger, foundry, preservation, observatory, phoenix, workbench
+from . import ledger, foundry, preservation, observatory, phoenix, workbench, handoff
 from .integrity import DIGEST, directory, regular, open_regular, object_path, hash_file
 from .vault import canonical_json
 
@@ -23,7 +23,7 @@ STATIC={"/":("index.html","text/html; charset=utf-8"),
         "/app.js":("app.js","text/javascript; charset=utf-8"),
         "/style.css":("style.css","text/css; charset=utf-8")}
 FORMATS={"mp3":"audio/mpeg","wav":"audio/wav","flac":"audio/flac","ogg":"audio/ogg",
-         "mov,mp4,m4a,3gp,3g2,mj2":"audio/mp4","aac":"audio/aac"}
+         "mov,mp4,m4a,3gp,3g2,mj2":"audio/mp4","aac":"audio/aac","m4a":"audio/mp4","mp4":"video/mp4"}
 
 def bounded_int(value,minimum,maximum):
     if not isinstance(value,str) or not re.fullmatch(r"[0-9]{1,9}",value):
@@ -298,6 +298,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path=="/api/batch-plan" and self.server.import_root:
             result=workbench.plan(vault,self.server.import_root)
         elif path=="/api/batch-history": result=workbench.history(vault,q.get("batch"))
+        elif path=="/api/handoff-plan" and self.server.import_root:
+            result=handoff.plan(vault,handoff.console_source(vault,self.server.import_root,q.get("name","")))
+        elif path=="/api/handoff-history":
+            result=handoff.history(vault,q.get("run"),bounded_int(q.get("offset","0"),0,10**7))
         elif path=="/api/backups" and self.server.backup_root:
             result=workbench.backups(self.server.backup_root)
         elif path=="/api/backup-verify" and self.server.backup_root:
@@ -356,14 +360,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path,q=self.parse_target()
             enabled={"/api/export":self.server.export_root,"/api/edit":self.server.enable_edits,
-                     "/api/batch-apply":self.server.import_root,"/api/backup-create":self.server.backup_root}
+                     "/api/batch-apply":self.server.import_root,"/api/backup-create":self.server.backup_root,
+                     "/api/handoff-apply":self.server.import_root,"/api/handoff-bind":self.server.enable_edits}
             if path not in enabled or q: self.reply(404,{"error":"not found"}); return
             if not enabled[path]: self.reply(403,{"error":"operation disabled"}); return
             if (self.headers.get_all("Content-Type")!=["application/json"] or
                     self.headers.get_all("Transfer-Encoding") is not None or
                     len(self.headers.get_all("Content-Length") or [])!=1):
                 raise ValueError("invalid body framing")
-            limit = MAX_BATCH_BODY if path == "/api/batch-apply" else MAX_BODY
+            limit = MAX_BATCH_BODY if path in ("/api/batch-apply","/api/handoff-apply") else MAX_BODY
             length=bounded_int(self.headers["Content-Length"],1,limit)
             raw=self.rfile.read(length)
             if len(raw)!=length: raise ValueError("short body")
@@ -388,6 +393,11 @@ class Handler(BaseHTTPRequestHandler):
                 result=workbench.edit(vault,value)
             elif path=="/api/batch-apply" and set(value)=={"plan_id","decisions","approved"}:
                 result=workbench.apply(vault,self.server.import_root,value["plan_id"],value["decisions"],approved=True)
+            elif path=="/api/handoff-apply" and set(value)=={"name","plan_id","declaration","approved"}:
+                source=handoff.console_source(vault,self.server.import_root,value["name"])
+                result=handoff.apply(vault,source,value["plan_id"],value["declaration"],approved=True)
+            elif path=="/api/handoff-bind" and set(value)=={"item","binding","approved"}:
+                result=handoff.bind(vault,value["item"],value["binding"],approved=True)
             elif path=="/api/backup-create" and set(value)=={"approved"}:
                 dest=self.server.backup_root/("backup-"+secrets.token_hex(16))
                 result=phoenix.create(vault,dest,approved=True)

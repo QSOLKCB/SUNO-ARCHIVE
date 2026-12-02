@@ -91,7 +91,60 @@ async function preservation(){
 }
 async function workbench(){
  ++generation;start("Studio workbench");
- const a=el("article",null,main);el("h3","Batch import",a);
+ const h=el("article",null,main);el("h3","Acquisition-independent handoff",h);
+ el("p","Completed local downloads only. No account login or network acquisition. Generic ZIP supported; official ZIP interoperability: DOCUMENTED_BUT_NOT_REPRODUCED.",h);
+ if(session.can_import){
+  const name=field(h,"Filename (direct child of import root; blank = directory)");
+  const source=choice(h,"Owner-declared acquisition source",["authorized_local","official_browser","generic_zip","owner_declared_official_zip","mcp_host"]);
+  const acquired=field(h,"Acquisition timestamp (ISO 8601; blank = unknown)");
+  const download=choice(h,"Download permission",["unknown","allowed","denied"]);
+  const channel=choice(h,"Delivery-channel permission",["unknown","allowed","denied"]);
+  const extra=el("textarea",null,h);extra.setAttribute("aria-label","Optional sanitized host receipt, allocation and claims JSON");extra.placeholder='{"host_receipt":null,"allocation":null,"claims":{}}';
+  button("Inspect files / ZIP and hash bytes",h,async()=>{
+   const selectedName=name.value;
+   const p=await api(query("/api/handoff-plan",{name:selectedName}));
+   json(p,h);
+   const picks=el("div",null,h);const controls=[];
+   for(const item of p.items.filter(x=>x.kind==="audio")){
+    const line=el("article",null,picks);el("p",item.ordinal+" · "+item.name+" · "+item.format,line);
+    const declared=field(line,"Declared canonical resource UUID (optional)");
+    const requested=choice(line,"Requested format",["unknown","mp3","wav","m4a","mp4"]);
+    const mode=choice(line,"Identity binding",["quarantine","local","provider"]);
+    const target=field(line,"Existing local track UUID (optional)");
+    const snapshot=field(line,"Inventory snapshot SHA-256");
+    const song=field(line,"Canonical song UUID");
+    controls.push({item,declared,requested,mode,target,snapshot,song});
+   }
+   button("Preserve complete planned bundle",picks,async()=>{
+    const optional=extra.value.trim()?JSON.parse(extra.value):{};
+    if(optional===null||Array.isArray(optional)||typeof optional!=="object"||Object.keys(optional).some(k=>!["host_receipt","allocation","claims"].includes(k)))throw Error("Use only sanitized host_receipt, allocation and claims");
+    const claims={...(optional.claims||{})};
+    for(const c of controls){
+     if(c.declared.value||c.requested.value!=="unknown"||c.mode.value!=="quarantine"){
+      claims[String(c.item.ordinal)]={resource_id:c.declared.value||null,requested_format:c.requested.value==="unknown"?null:c.requested.value,binding:c.mode.value==="provider"?{mode:"provider",snapshot_id:c.snapshot.value,song_id:c.song.value}:c.mode.value==="local"?{mode:"local",track_id:c.target.value||null}:null};
+     }
+    }
+    const declaration={source:source.value,acquired_at:acquired.value||null,download_permission:download.value,channel_permission:channel.value,allocation:optional.allocation||null,host_receipt:optional.host_receipt||null,claims};
+    if(confirm("Preserve these authorized original bytes and private receipt records? Unbound audio remains outside the song catalogue.")){
+      json(await post("/api/handoff-apply",{name:selectedName,plan_id:p.plan_id,declaration}),picks);
+    }
+   });
+  });
+ }else el("p","Handoff disabled. Configure --import-root.",h);
+ button("Inspect acquisition receipts and unresolved counts",h,async()=>{
+  const history=await api("/api/handoff-history");json(history,h);
+  for(const run of history.runs)button("Inspect "+run.id,h,async()=>json(await api(query("/api/handoff-history",{run:run.id})),h));
+ });
+ if(session.can_edit){
+  const id=field(h,"Unresolved audio receipt ID");
+  const mode=choice(h,"Bind unresolved audio",["local","provider"]);
+  const target=field(h,"Existing local track UUID (optional)");
+  const snapshot=field(h,"Inventory snapshot SHA-256");
+  const song=field(h,"Canonical song UUID");
+  button("Confirm identity binding",h,async()=>{if(confirm("Bind this validated artifact to the explicitly selected identity? No provider lookup or rights inference."))json(await post("/api/handoff-bind",{item:id.value,binding:mode.value==="provider"?{mode:"provider",snapshot_id:snapshot.value,song_id:song.value}:{mode:"local",track_id:target.value||null}}),h);});
+ }
+ el("p","Failed or in-flight runs: inspect history, run vault verification and preserve any reported orphan/staging evidence before manual recovery. Never retry provider acquisition.",h);
+ const a=el("article",null,main);el("h3","Legacy batch import (probe-only audio)",a);
  if(session.can_import){button("Dry-run configured directory",a,async()=>{const p=await api("/api/batch-plan");json(p,a);const picks=el("div",null,a);const controls=[];for(const item of p.items.filter(x=>x.sha256)){const line=el("article",null,picks);const check=el("input",null,line);check.type="checkbox";check.setAttribute("aria-label","Select "+item.name);el("span",item.name+" · "+item.kind,line);if(item.kind==="audio"){const target=field(line,"Local track ID (blank: new or repeat source)");controls.push({item,check,decision:()=>({track_id:target.value||null})});}else{const kind=choice(line,"Subject",["track","release"]),target=field(line,"Subject ID"),role=choice(line,"Role",["lyrics","artwork","rights_document","distribution_receipt","release_metadata","historical_document"]);role.value=item.kind;const sensitive=el("input",null,line);sensitive.type="checkbox";sensitive.checked=true;sensitive.setAttribute("aria-label","Private evidence");controls.push({item,check,decision:()=>({subject_kind:kind.value,subject_id:target.value,role:role.value,sensitive:sensitive.checked})});}}button("Apply selected plan items",picks,async()=>{const decisions=Object.fromEntries(controls.filter(x=>x.check.checked).map(x=>[x.item.name,x.decision()]));if(!Object.keys(decisions).length)throw Error("Select items");if(confirm("Preserve selected authorized files exactly as planned?"))json(await post("/api/batch-apply",{plan_id:p.plan_id,decisions}),picks);});});}else el("p","Import disabled. Configure --import-root.",a);
  button("Batch history",a,async()=>json(await api("/api/batch-history"),a));
  const b=el("article",null,main);el("h3","Phoenix backups",b);

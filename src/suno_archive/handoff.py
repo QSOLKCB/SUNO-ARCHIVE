@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import struct
 import tempfile
 import uuid
 import zipfile
@@ -141,7 +142,11 @@ def collect(vault,source,stage):
                 source_kind="zip"
                 sha,size=snapshot_file(parent,name,target,zip_intake.MAX_INPUT)
                 entries.append(item(name,target,sha,size,"zip",None))
-                for member,member_path,member_sha,length,crc in zip_intake.inspect_zip(target,size,stage):
+                try:
+                    expanded=zip_intake.inspect_zip(target,size,stage)
+                except (zipfile.BadZipFile,zlib.error,UnicodeError,struct.error):
+                    raise ValueError("invalid ZIP structure or compressed data") from None
+                for member,member_path,member_sha,length,crc in expanded:
                     kind,fmt=classification(member)
                     # Conservative complete-bundle policy; no nested archives or unknown executable content.
                     if kind is None: raise ValueError("unsupported ZIP member; no partial publication")
@@ -186,7 +191,8 @@ def binding_value(value):
 
 def allocation(value):
     if value is None: return None
-    if not isinstance(value,dict) or set(value)!={"before","after","observed_at_before","observed_at_after","confirmed","attribution"}:
+    required={"before","after","observed_at_before","observed_at_after","confirmed","attribution"}
+    if not isinstance(value,dict) or not required<=set(value) or set(value)-required-{"unit","confounded"}:
         raise ValueError("invalid allocation observation")
     for key in ("before","after"):
         if value[key] is not None and (type(value[key]) is not int or not 0<=value[key]<=10**9):
@@ -196,7 +202,15 @@ def allocation(value):
         raise ValueError("invalid confirmation observation")
     if value["attribution"] not in ("host_reported","owner_reported","unknown"):
         raise ValueError("invalid allocation attribution")
-    return dict(value)
+    unit=value.get("unit","download_credit")
+    confounded=value.get("confounded")
+    if unit!="download_credit" or (confounded is not None and type(confounded) is not bool):
+        raise ValueError("invalid allocation unit or attribution uncertainty")
+    return {**value,"unit":unit,"confounded":confounded}
+
+def observed_delta(value):
+    if value is None or value["before"] is None or value["after"] is None: return None
+    return value["before"]-value["after"]
 
 def declaration(value,plan):
     if not isinstance(value,dict) or set(value)-{"source","acquired_at","download_permission","channel_permission",
@@ -250,10 +264,13 @@ def declaration(value,plan):
     return {"source":source,"acquired_at":timestamp(value.get("acquired_at")),**perms,
             "allocation":allocation(value.get("allocation")),"host_receipt":host,"claims":normalized}
 
-def hash_descriptor(fd):
+def hash_descriptor(fd,expected):
     with os.fdopen(os.dup(fd),"rb") as stream:
         stream.seek(0);h=hashlib.sha256();size=0
-        while chunk:=stream.read(CHUNK): h.update(chunk);size+=len(chunk)
+        while size<=expected:
+            chunk=stream.read(min(CHUNK,expected-size+1))
+            if not chunk: break
+            h.update(chunk);size+=len(chunk)
         return h.hexdigest(),size
 
 @contextmanager
@@ -270,7 +287,7 @@ def verify_at(folder,name,digest_,size):
     fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=folder)
     try:
         before=os.fstat(fd)
-        if not stat.S_ISREG(before.st_mode) or before.st_size!=size or hash_descriptor(fd)!=(digest_,size):
+        if not stat.S_ISREG(before.st_mode) or before.st_size!=size or hash_descriptor(fd,size)!=(digest_,size):
             raise ValueError("existing object integrity failure")
         after=os.fstat(fd)
         if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):
@@ -385,6 +402,7 @@ def apply(vault,source,plan_id,declared,*,approved=False):
                              "download_permission":declared["download_permission"],
                              "channel_permission":declared["channel_permission"],
                              "ownership":"UNKNOWN","rights":"UNKNOWN","allocation":declared["allocation"],
+                             "allocation_delta":observed_delta(declared["allocation"]),
                              "byte_integrity":"VERIFIED","object_reused":reused}
                     conn.execute("INSERT INTO handoff_items VALUES (?,?,?,?,?,?,?)",
                                  (item_id,run,e["ordinal"],e["sha256"] if meta else None,
@@ -458,6 +476,7 @@ def verify_receipts(conn):
                 claim=decl["claims"].get(str(e["ordinal"]),{})
                 for key,value in (("adapter",decl["source"]),("resource_id",claim.get("resource_id")),
                                   ("requested_format",claim.get("requested_format")),("allocation",decl["allocation"]),
+                                  ("allocation_delta",observed_delta(decl["allocation"])),
                                   ("download_permission",decl["download_permission"]),("channel_permission",decl["channel_permission"])):
                     if receipt[key]!=value: raise ValueError("declaration projection")
                 b=conn.execute("SELECT * FROM handoff_bindings WHERE item_id=?",(i["id"],)).fetchone()
@@ -484,6 +503,13 @@ def load_json(path):
     with open_regular(Path(path)) as stream: raw=stream.read(MAX_DECLARATION+1)
     if len(raw)>MAX_DECLARATION: raise ValueError("declaration too large")
     return json.loads(raw,object_pairs_hook=observatory.unique_keys,parse_constant=observatory.reject_constant)
+
+def console_source(vault,root,name=""):
+    if root is None: raise ValueError("handoff import root not configured")
+    if not isinstance(name,str) or (name and (Path(name).name!=name or "/" in name or "\\" in name)):
+        raise ValueError("select a direct child of the configured import root")
+    if name: zip_intake.safe_name(name)
+    return safe_source(vault,Path(root)/name)
 
 COMMANDS={"handoff-plan","handoff-apply","handoff-list","handoff-bind"}
 def add_commands(commands):

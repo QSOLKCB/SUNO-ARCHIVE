@@ -1,5 +1,6 @@
 """Bounded native media validation for completed local handoffs (Linux/POSIX)."""
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -59,8 +60,9 @@ def validate_local(path,format_,size):
         structure[format_](stream,size)
         fd=stream.fileno();target="/proc/self/fd/"+str(fd)
         demux=MOV if format_ in ("m4a","mp4") else format_
-        common=["-v","error","-protocol_whitelist","file","-format_whitelist",demux,
-                "-threads","1","-enable_drefs","0"]
+        common=["-v","error","-max_alloc","134217728","-protocol_whitelist","file",
+                "-format_whitelist",demux,"-threads","1"]
+        if format_ in ("m4a","mp4"): common+=["-enable_drefs","0"]
         stream.seek(0)
         try:
             data=json.loads(run_tool("ffprobe",[*common,"-show_entries",
@@ -93,8 +95,15 @@ def validate_local(path,format_,size):
             stream.seek(0)
             args=[*common,"-xerror","-err_detect","explode","-nostdin","-i",target,"-map","0:a:0"]
             if video: args+=["-map","0:v:"+str([s for s in streams if s["codec_type"]=="video"].index(video[0]))]
-            args+=["-threads","1","-f","null","-"]
+            args+=["-threads","1","-filter_threads","1","-abort_on","empty_output+empty_output_stream","-f","null","-"]
             run_tool("ffmpeg",args,fd,600)
         except (KeyError,TypeError,ValueError,OverflowError):
             raise ValueError("media structure, probe or complete decode failed") from None
-    return {"format":{"format_name":format_},"streams":safe,"validation":"bounded_full_decode_v1"}
+    duration=None
+    try:
+        candidate=float(data["format"].get("duration"))
+        if math.isfinite(candidate) and candidate>0: duration=candidate
+    except (ValueError,TypeError,OverflowError): pass
+    safe.sort(key=lambda s:s["codec_type"]!="audio")
+    return {"format":{"format_name":format_,"demuxer":demux,"duration":duration},
+            "streams":safe,"validation":"bounded_full_decode_v1"}

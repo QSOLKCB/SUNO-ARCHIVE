@@ -22,10 +22,11 @@ def safe_name(name):
             or "\\" in name or ":" in name or "?" in name or "#" in name or name.startswith("/")
             or re.search(r"(?i)(?:cookie|token|authorization|credential|password|signature)[=]",name)):
         raise ValueError("unsafe entry name")
+    if "//" in name: raise ValueError("ambiguous entry separator")
     parts=name.rstrip("/").split("/")
     if len(parts)>8 or any(p in ("",".","..") or p.endswith((" ",".")) for p in parts):
         raise ValueError("unsafe entry path")
-    return "/".join(unicodedata.normalize("NFC",p).casefold() for p in parts)
+    return "/".join(unicodedata.normalize("NFC",unicodedata.normalize("NFC",p).casefold()) for p in parts)
 
 def preflight(stream,size):
     # Strict single-disk classic ZIP with no comments, prefixes or data descriptors.
@@ -102,11 +103,18 @@ def inspect_zip(path,size,stage):
         with zipfile.ZipFile(stream) as archive:
             infos=archive.infolist()
             if len(infos)!=count: raise ValueError("ZIP entry count mismatch")
-            keys={};extents=[];expanded=0;members=[]
+            keys={};prefixes={};extents=[];expanded=0;members=[]
             for i,info in enumerate(infos):
                 name=info.orig_filename
                 key=safe_name(name)
                 if key in keys: raise ValueError("duplicate or normalized ZIP path")
+                raw_parts=name.rstrip("/").split("/")
+                normalized=key.split("/")
+                for j in range(1,len(raw_parts)+1):
+                    prefix="/".join(normalized[:j]);original="/".join(raw_parts[:j])
+                    if prefix in prefixes and prefixes[prefix]!=original:
+                        raise ValueError("normalized ZIP ancestor collision")
+                    prefixes[prefix]=original
                 is_dir=info.is_dir();mode=stat.S_IFMT(info.external_attr>>16)
                 if (info.flag_bits & ~0x800 or info.compress_type not in (0,8)
                         or mode not in (0,stat.S_IFDIR if is_dir else stat.S_IFREG)

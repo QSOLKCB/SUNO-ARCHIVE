@@ -312,6 +312,15 @@ def release_conn(conn,rid):
         "JOIN objects o ON o.digest=i.digest WHERE rt.release_id=? ORDER BY rt.disc,rt.position",(rid,))]
     for t in tracks:
         t["metadata"]=json.loads(t["metadata"])
+        if conn.execute("PRAGMA user_version").fetchone()[0]>=8:
+            handoff=conn.execute("SELECT h.receipt,h.checksum FROM handoff_bindings b JOIN handoff_items h "
+                                 "ON h.id=b.item_id WHERE b.import_id=?",(t["import_id"],)).fetchone()
+            if handoff:
+                from .handoff import digest
+                receipt=json.loads(handoff["receipt"])
+                if digest(receipt)!=handoff["checksum"] or receipt["entry"]["sha256"]!=t["digest"]:
+                    raise ValueError("invalid handoff representation receipt")
+                t["metadata"]=receipt["observed"]
     events=[dict(r) for r in conn.execute("SELECT * FROM distribution_events WHERE release_id=? ORDER BY seq",(rid,))]
     for e in events:
         e["details"]=json.loads(e["details"])
