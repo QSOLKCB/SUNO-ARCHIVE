@@ -12,6 +12,7 @@ import tempfile
 from . import ledger
 from .integrity import CHUNK, DIGEST, directory, regular, open_regular, hash_file, object_path, fsync_dir
 from .media import validate_media
+from .local_media import validate_local
 from .vault import canonical_json
 
 MODES=("private","distributor")
@@ -124,14 +125,15 @@ def assess(vault, data, mode, selected):
         warnings.append("single_track_count_requires_review")
     for t in data["tracks"]:
         fmt=t["metadata"].get("format",{}).get("format_name")
-        name=f"audio/d{t['disc']:04d}-t{t['position']:04d}.{fmt}" if fmt in ("mp3","wav") else None
+        name=f"audio/d{t['disc']:04d}-t{t['position']:04d}.{fmt}" if fmt in ("mp3","wav","m4a","mp4") else None
         if not name:
             issues.append("unsupported_audio:"+t["import_id"])
         elif not object_ok(vault,t):
             issues.append("missing_or_corrupt_audio:"+t["import_id"])
         else:
             try:
-                meta=validate_media(object_path(vault.root,t["digest"]),fmt,t["size"])
+                meta=(validate_local(object_path(vault.root,t["digest"]),fmt,t["size"]) if fmt in ("m4a","mp4")
+                      else validate_media(object_path(vault.root,t["digest"]),fmt,t["size"]))
                 copies.append((name,object_path(vault.root,t["digest"]),t["digest"],t["size"]))
                 tracks.append({"disc":t["disc"],"position":t["position"],"title":safe_text(t["title"]),
                                "track_id":t["track_id"],"path":name,"sha256":t["digest"],

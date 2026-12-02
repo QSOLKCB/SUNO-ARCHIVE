@@ -374,8 +374,10 @@ def verify_ledger(vault,conn):
     for row in conn.execute("SELECT id,role FROM evidence_links"):
         if row["role"] not in ROLES:
             fail("evidence_role",row["id"])
+    handoff_refs=(" AND NOT EXISTS (SELECT 1 FROM handoff_items h WHERE h.evidence_digest=evidence_objects.digest)"
+                  if conn.execute("PRAGMA user_version").fetchone()[0]>=8 else "")
     for row in conn.execute("SELECT digest FROM evidence_objects WHERE NOT EXISTS "
-                            "(SELECT 1 FROM evidence_links WHERE evidence_links.digest=evidence_objects.digest)"):
+                            "(SELECT 1 FROM evidence_links WHERE evidence_links.digest=evidence_objects.digest)"+handoff_refs):
         fail("unreferenced_evidence",row[0])
     root=vault.root/"evidence"
     if root.exists() or root.is_symlink():

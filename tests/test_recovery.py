@@ -44,11 +44,11 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("recovery_note_integrity",[e["kind"] for e in self.vault.verify()["errors"]])
     def test_migrate_v6_backup_and_restore(self):
         with closing(self.vault._connect()) as conn:
-            conn.executescript("DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; PRAGMA user_version=6;")
+            conn.executescript("DROP TABLE handoff_bindings; DROP TABLE handoff_items; DROP TABLE handoff_runs; DROP TABLE recovery_notes; DROP INDEX assertions_supersedes; PRAGMA user_version=6;")
         backup=self.root/"old-backup"
         phoenix.create(self.vault,backup,approved=True)
         phoenix.restore(backup,self.root/"restored",approved=True)
-        self.assertEqual(o.migrate(Vault(self.root/"restored"))["schema_version"],7)
+        self.assertEqual(o.migrate(Vault(self.root/"restored"))["schema_version"],8)
         self.assertTrue(Vault(self.root/"restored").verify()["ok"])
     def test_backup_unexpected_empty_dir(self):
         backup=self.root/"backup";phoenix.create(self.vault,backup,approved=True)

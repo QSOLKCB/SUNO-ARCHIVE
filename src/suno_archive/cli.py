@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory, preservation, ledger, foundry, console, phoenix, workbench, recovery
+from . import observatory, preservation, ledger, foundry, console, phoenix, workbench, recovery, handoff
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -20,7 +20,7 @@ def main(argv=None):
     imp.add_argument("--title", help="title for new track")
     commands.add_parser("list")
     commands.add_parser("verify")
-    commands.add_parser("migrate", help="upgrade an existing vault to schema v7")
+    commands.add_parser("migrate", help="upgrade an existing vault to schema v8")
     inv = commands.add_parser("inventory-import", help="import a normalized read-only MCP inventory")
     inv.add_argument("source")
     commands.add_parser("inventory-list", help="list preserved inventory snapshots")
@@ -50,6 +50,7 @@ def main(argv=None):
     phoenix.add_commands(commands)
     workbench.add_commands(commands)
     recovery.add_commands(commands)
+    handoff.add_commands(commands)
     web = commands.add_parser("serve", help="loopback-only local Creator's Console")
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--export-root", help="explicitly enable package exports to this existing private directory")
@@ -94,6 +95,8 @@ def main(argv=None):
                                                 args.size, approved=args.owner_authorized)
         elif args.command == "receipts":
             result = preservation.receipts(vault)
+        elif args.command in handoff.COMMANDS:
+            result = handoff.dispatch(vault, args)
         elif args.command in recovery.COMMANDS:
             result = recovery.dispatch(vault, args)
         elif args.command in workbench.COMMANDS:
