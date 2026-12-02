@@ -17,3 +17,7 @@ objects/
 staging/
 receipts/
 exports/
+
+# Local catalogue bridge evidence (use outside repository regardless)
+*inventory*.json
+!fixtures/synthetic-inventory.json
