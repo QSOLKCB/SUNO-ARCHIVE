@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import uuid
 
-from .database import OBSERVATORY_SCHEMA, PRESERVATION_SCHEMA
+from .database import OBSERVATORY_SCHEMA, PRESERVATION_SCHEMA, LEDGER_SCHEMA
 from .integrity import directory, regular, hash_file, object_path, open_regular
 from .vault import canonical_json, now
 
@@ -105,15 +105,16 @@ def normalize_inventory(value):
     return items
 
 def migrate(vault):
-    """Explicit, atomic v1/v2 -> v3 migration, idempotent on v3."""
+    """Explicit, atomic v1/v2/v3 -> v4 migration, idempotent on v4."""
     with closing(vault._connect()) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (1, 2, 3):
+            if version not in (1, 2, 3, 4):
                 raise ValueError("unsupported catalogue schema")
             schemas = ([OBSERVATORY_SCHEMA] if version == 1 else []) + (
-                [PRESERVATION_SCHEMA] if version < 3 else [])
+                [PRESERVATION_SCHEMA] if version < 3 else []) + (
+                [LEDGER_SCHEMA] if version < 4 else [])
             for schema in schemas:
                 # executescript commits implicitly; run DDL inside this transaction.
                 for statement in schema.split(";"):
@@ -123,13 +124,13 @@ def migrate(vault):
             conn.execute("CREATE INDEX IF NOT EXISTS acquisition_events_attempt_seq "
                          "ON acquisition_events(attempt_id, seq)")
             conn.commit()
-            return {"schema_version": 3, "migrated": version < 3}
+            return {"schema_version": 4, "migrated": version < 4}
         finally:
             if conn.in_transaction:
                 conn.rollback()
 
 def require_v2(conn):
-    if conn.execute("PRAGMA user_version").fetchone()[0] not in (2, 3):
+    if conn.execute("PRAGMA user_version").fetchone()[0] not in (2, 3, 4):
         raise ValueError("run migrate before using the observatory")
 
 def import_inventory(vault, path):

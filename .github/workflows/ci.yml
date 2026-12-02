@@ -20,7 +20,12 @@ jobs:
           (command -v ffprobe && command -v ffmpeg) || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           ffprobe -version
           ffmpeg -version
+      - name: Ensure uv
+        run: |
+          command -v uv || python -m pip install uv==0.9.21
+          uv --version
       - name: Compile and test
         run: |
           python -m compileall -q src archive.py tests
-          python -m unittest discover -s tests -v
+          uv lock --check --offline
+          uv run --locked --offline python -m unittest discover -s tests -v

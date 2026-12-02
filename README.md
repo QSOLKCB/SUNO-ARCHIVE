@@ -2,7 +2,7 @@
 
 **Creator Sovereignty and Digital Preservation**
 
-## v0.3.0 candidate — ARCHIVE-003: The Preservation Engine
+## v0.4.0 candidate — ARCHIVE-004: The Provenance Ledger
 
 ARCHIVE-001 and ARCHIVE-002 remain the offline vault and observatory. ARCHIVE-003 adds deterministic acquisition plans, durable attempts, strict local preservation and hashed receipts.
 
@@ -53,13 +53,13 @@ uv lock --check --offline
 uv run --locked --offline python -m unittest discover -s tests -v
 ```
 
-Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, rights records, full decoder validation for general imports, artwork/lyrics, backup automation, release reconstruction and GUI are not yet implemented.
+Tests generate synthetic WAV audio locally. See [ROADMAP.md](ROADMAP.md) for later phases. Standalone OAuth/MCP transport, automatic provider identity discovery, full decoder validation for general imports, backup automation, release reconstruction and GUI are not yet implemented.
 
 Software licence: see [LICENSE](LICENSE). No affiliation with Suno is implied.
 
 ### Catalogue observatory
 
-Back up an existing vault before the explicit, additive migration (new vaults start at schema 3):
+Back up an existing vault before the explicit, additive migration (new vaults start at schema 4):
 
 ```sh
 uv run --locked --offline python archive.py --vault "$HOME/Music/QSOL-VAULT" migrate
@@ -76,3 +76,7 @@ See [the authenticated host handoff](docs/MCP-INVENTORY.md) for exact local form
 See [ARCHIVE-003](docs/PRESERVATION.md) for the local workflow, state machine, security boundary and current evidence limitations. After backing up an existing vault, run `migrate`. The `plan` command is read-only and performs no provider operations. `preserve-file` preserves an owner-authorized local native MP3 or WAV with a matching SHA-256 and length, strict structural checks and full audio decoding. It atomically records media, identity association and a hashed receipt; `receipts` lists persistent attempts and receipts. Original media is never transcoded.
 
 There is no live acquisition command. The normalized response and pinned delivery boundary are exercised only via trusted synthetic adapters. Standalone OAuth, live transfer, actual credit accounting, safe resumption and recovery of ambiguous attempts require separate evidence and owner authorization.
+
+### Provenance ledger
+
+Back up then migrate to schema 4. Use `assert`, `attach-evidence`, `release-create`, `release-track`, `identifier`, `distribution-event`, `dossier` and `release-show`. See [ledger guide](docs/LEDGER.md). Assertions are evidence, not legal determinations. Live acquisition remains disabled.

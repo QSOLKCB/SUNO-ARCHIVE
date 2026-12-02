@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .vault import Vault
-from . import observatory, preservation
+from . import observatory, preservation, ledger
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline creator archive")
@@ -20,7 +20,7 @@ def main(argv=None):
     imp.add_argument("--title", help="title for new track")
     commands.add_parser("list")
     commands.add_parser("verify")
-    commands.add_parser("migrate", help="upgrade an existing v1/v2 vault to schema v3")
+    commands.add_parser("migrate", help="upgrade an existing vault to schema v4")
     inv = commands.add_parser("inventory-import", help="import a normalized read-only MCP inventory")
     inv.add_argument("source")
     commands.add_parser("inventory-list", help="list preserved inventory snapshots")
@@ -45,6 +45,7 @@ def main(argv=None):
     handoff.add_argument("--entitlement", choices=preservation.ENTITLEMENTS, default="unknown")
     handoff.add_argument("--owner-authorized", action="store_true")
     commands.add_parser("receipts", help="list durable acquisition states and receipts")
+    ledger.add_commands(commands)
     args = parser.parse_args(argv)
     try:
         vault = Vault(args.vault)
@@ -79,6 +80,8 @@ def main(argv=None):
                                                 args.size, approved=args.owner_authorized)
         elif args.command == "receipts":
             result = preservation.receipts(vault)
+        elif args.command in ledger.COMMANDS:
+            result = ledger.dispatch(vault, args)
         else:
             result = vault.verify()
         print(json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False))

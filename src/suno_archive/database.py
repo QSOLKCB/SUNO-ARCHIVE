@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA = """
 CREATE TABLE objects (
     digest TEXT PRIMARY KEY CHECK(length(digest)=64 AND digest NOT GLOB '*[^0-9a-f]*'),
@@ -94,7 +94,55 @@ CREATE TABLE acquisition_receipts (
 );
 PRAGMA user_version=3;
 """
-SCHEMA += OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA
+LEDGER_SCHEMA = """
+CREATE TABLE releases (
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, edition TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('single','ep','album')),
+ artist TEXT NOT NULL, label TEXT, publication_date TEXT,
+ parent_id TEXT REFERENCES releases(id), created_at TEXT NOT NULL
+);
+CREATE TABLE release_tracks (
+ release_id TEXT NOT NULL REFERENCES releases(id),
+ disc INTEGER NOT NULL CHECK(disc>0), position INTEGER NOT NULL CHECK(position>0),
+ import_id TEXT NOT NULL REFERENCES imports(id),
+ PRIMARY KEY(release_id,disc,position)
+);
+CREATE TABLE identifiers (
+ scheme TEXT NOT NULL CHECK(scheme IN ('ISRC','GTIN')),
+ value TEXT NOT NULL, track_id TEXT REFERENCES tracks(id),
+ release_id TEXT REFERENCES releases(id),
+ CHECK((scheme='ISRC' AND track_id IS NOT NULL AND release_id IS NULL)
+ OR (scheme='GTIN' AND release_id IS NOT NULL AND track_id IS NULL)),
+ PRIMARY KEY(scheme,value), UNIQUE(scheme,track_id), UNIQUE(scheme,release_id)
+);
+CREATE TABLE evidence_objects (
+ digest TEXT PRIMARY KEY, size INTEGER NOT NULL CHECK(size>0)
+);
+CREATE TABLE evidence_links (
+ id TEXT PRIMARY KEY, digest TEXT NOT NULL REFERENCES evidence_objects(digest),
+ track_id TEXT REFERENCES tracks(id), release_id TEXT REFERENCES releases(id),
+ role TEXT NOT NULL, acquired_at TEXT NOT NULL, sensitive INTEGER NOT NULL CHECK(sensitive IN (0,1)),
+ CHECK((track_id IS NULL)!=(release_id IS NULL))
+);
+CREATE INDEX evidence_track ON evidence_links(track_id);
+CREATE INDEX evidence_release ON evidence_links(release_id);
+CREATE TABLE assertions (
+ seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, track_id TEXT REFERENCES tracks(id),
+ release_id TEXT REFERENCES releases(id), field TEXT NOT NULL, classification TEXT NOT NULL,
+ value TEXT NOT NULL, supersedes TEXT REFERENCES assertions(id), recorded_at TEXT NOT NULL,
+ evidence_id TEXT REFERENCES evidence_links(id), source TEXT, observed_at TEXT,
+ checksum TEXT NOT NULL, CHECK((track_id IS NULL)!=(release_id IS NULL))
+);
+CREATE INDEX assertions_track ON assertions(track_id,seq);
+CREATE INDEX assertions_release ON assertions(release_id,seq);
+CREATE TABLE distribution_events (
+ seq INTEGER PRIMARY KEY, release_id TEXT NOT NULL REFERENCES releases(id),
+ event TEXT NOT NULL, distributor TEXT NOT NULL, occurred_at TEXT, details TEXT NOT NULL
+);
+CREATE INDEX distribution_release ON distribution_events(release_id,seq);
+PRAGMA user_version=4;
+"""
+SCHEMA += OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA + LEDGER_SCHEMA
 
 def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
     mode = "rwc" if create else "rw"
@@ -104,7 +152,7 @@ def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")
-        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, SCHEMA_VERSION):
+        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, SCHEMA_VERSION):
             raise ValueError("unsupported catalogue schema")
         return conn
     except BaseException:
