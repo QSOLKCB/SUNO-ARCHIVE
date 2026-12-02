@@ -29,3 +29,6 @@ jobs:
           python -m compileall -q src archive.py tests
           uv lock --check --offline
           uv run --locked --offline python -m unittest discover -s tests -v
+      - name: Sovereignty trials (disposable synthetic fixtures)
+        if: matrix.python == '3.13'
+        run: uv run --locked --offline python scripts/sovereignty_trials.py

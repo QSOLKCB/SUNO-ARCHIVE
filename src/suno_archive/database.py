@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 SCHEMA = """
 CREATE TABLE objects (
     digest TEXT PRIMARY KEY CHECK(length(digest)=64 AND digest NOT GLOB '*[^0-9a-f]*'),
@@ -163,7 +163,17 @@ CREATE TABLE batch_items (
 PRAGMA user_version=6;
 """
 SCHEMA_V5 = SCHEMA + OBSERVATORY_SCHEMA + PRESERVATION_SCHEMA + LEDGER_SCHEMA + PHOENIX_SCHEMA
-SCHEMA = SCHEMA_V5 + WORKBENCH_SCHEMA
+RECOVERY_SCHEMA = """
+CREATE TABLE recovery_notes (
+ attempt_id TEXT PRIMARY KEY REFERENCES acquisition_attempts(id),
+ disposition TEXT NOT NULL CHECK(disposition='LOCAL_ABANDONED'),
+ reason TEXT NOT NULL, recorded_at TEXT NOT NULL, checksum TEXT NOT NULL
+);
+CREATE INDEX assertions_supersedes ON assertions(supersedes);
+PRAGMA user_version=7;
+"""
+SCHEMA_V6 = SCHEMA_V5 + WORKBENCH_SCHEMA
+SCHEMA = SCHEMA_V6 + RECOVERY_SCHEMA
 
 def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
     mode = "rwc" if create else "rw"
@@ -173,7 +183,7 @@ def connect(path: Path, *, create: bool = False) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")
-        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, 5, SCHEMA_VERSION):
+        if not create and conn.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
             raise ValueError("unsupported catalogue schema")
         return conn
     except BaseException:

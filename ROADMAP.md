@@ -28,3 +28,5 @@ ARCHIVE-006 candidate: local loopback dashboard, catalogue and release browsing,
 ARCHIVE-007A candidate: schema 5 vault identity, SQLite backup and verified no-clobber restoration. Owner acceptance and isolation qualification remain pending.
 
 ARCHIVE-007B candidate: schema 6 batch journal, explicit local edits, constrained import and backup roots, safe lyrics, local queue and release construction. Browser acceptance pending.
+
+ARCHIVE-007C candidate: schema 7 recovery notes, deterministic synthetic generator, scaling and mixed-operation trials, fault regressions and recovery rehearsal. No v1.0.0 until independent exact-head audit, isolation evidence and actual owner acceptance.

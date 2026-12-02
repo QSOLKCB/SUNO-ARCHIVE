@@ -250,6 +250,9 @@ class Vault:
                 if conn.execute("PRAGMA user_version").fetchone()[0] >= 6:
                     from .workbench import verify_batches
                     errors.extend(verify_batches(conn))
+                if conn.execute("PRAGMA user_version").fetchone()[0] >= 7:
+                    from .recovery import verify_notes
+                    errors.extend(verify_notes(conn))
                 counts = {table: conn.execute("SELECT count(*) FROM " + table).fetchone()[0]
                           for table in ("tracks", "objects", "imports")}
             finally:

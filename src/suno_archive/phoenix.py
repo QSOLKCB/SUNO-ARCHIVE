@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 
 from . import __version__, ledger, foundry
-from .database import SCHEMA_VERSION, SCHEMA, SCHEMA_V5
+from .database import SCHEMA_VERSION, SCHEMA, SCHEMA_V5, SCHEMA_V6
 from .integrity import DIGEST, directory, regular, hash_file, open_regular, fsync_dir
 from .vault import Vault, canonical_json, now
 from .observatory import unique_keys, reject_constant
@@ -76,11 +76,11 @@ def connect_read(path):
 
 def schema_check(conn):
     version=conn.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (5,SCHEMA_VERSION):
+    if version not in (5,6,SCHEMA_VERSION):
         fail("unsupported backup schema; migrate source before backup")
     # Disallow unexpected schema objects before using catalogue queries.
     with closing(sqlite3.connect(":memory:")) as expected:
-        expected.executescript(SCHEMA_V5 if version==5 else SCHEMA)
+        expected.executescript({5:SCHEMA_V5,6:SCHEMA_V6,7:SCHEMA}[version])
         query="SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
         if list(conn.execute(query))!=list(expected.execute(query)):
             # sqlite_master SQL can differ by IF NOT EXISTS on older migrations;
@@ -186,6 +186,13 @@ def verify_backup(path):
         entries=parse_manifest(root)
         if scan(root)!=set(entries)|{"SHA256SUMS"}:
             fail("backup file set mismatch")
+        for current,dirs,_files in os.walk(root,followlinks=False,
+                                           onerror=lambda exc: fail("backup traversal failed")):
+            for name in dirs:
+                rel=(Path(current)/name).relative_to(root).as_posix()
+                if rel not in ("objects","objects/sha256","evidence","evidence/sha256","staging") and not re.fullmatch(
+                        r"(?:objects|evidence)/sha256/[0-9a-f]{2}",rel):
+                    fail("unexpected backup directory")
         for name,digest in entries.items():
             if hash_file(root/name)[0]!=digest:
                 fail("backup hash mismatch: "+name)
@@ -263,6 +270,8 @@ def restore(source,destination,*,approved=False):
     if not verification["ok"]:
         fail("backup verification failed: "+canonical_json(verification["errors"]))
     entries=parse_manifest(root)
+    if metadata_id(entries)!=verification["metadata"]["snapshot_id"]:
+        fail("backup manifest changed before restoration")
     stage=Path(tempfile.mkdtemp(prefix=".phoenix-restore-",dir=dest.parent))
     try:
         layout(stage)
@@ -274,6 +283,12 @@ def restore(source,destination,*,approved=False):
             foundry.copy_checked(root/name,target,digest,(root/name).stat().st_size)
         if not Vault(stage).verify()["ok"]:
             fail("restored vault verification failed")
+        with closing(connect_read(stage/"catalogue.sqlite3")) as conn:
+            restored_info,restored_objects=projection(conn)
+        if any(restored_info[k]!=verification["metadata"][k] for k in restored_info):
+            fail("restored catalogue identity mismatch")
+        if set(restored_objects)!=set(entries)-{"BACKUP.json","catalogue.sqlite3"}:
+            fail("restored object set mismatch")
         # Recheck original backup and identity to detect source changes during copying.
         again=verify_backup(root)
         if not again["ok"] or again["metadata"]!=verification["metadata"]:

@@ -44,3 +44,7 @@
 ## ARCHIVE-007B
 
 - Dry run before batch writes; explicit selected-item decisions and expected hashes. Preserve per-item in-flight and terminal outcomes; no automatic retry. Edit through ledger assertions, not replacement rows. Strict configured roots, read-only by default, CSRF and explicit confirmation.
+
+## ARCHIVE-007C
+
+- Run trials only in disposable synthetic directories. Report actual metrics, failure counts, exact HEAD and isolation observations. Never equate socket mocking with OS network isolation. Offline recovery notes cannot authorize a provider retry. Retain all failed attempt evidence. No live provider operations; no automatic merge/tag.
